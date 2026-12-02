@@ -59,6 +59,22 @@
       "adapter": "pucks",
       "path": "roadmap",
       "branch": "master"
+    },
+    {
+      "repo": "tor2dbear/margin",
+      "name": "Margin",
+      "blurb": "A calm RSS reader — a timeline that keeps your place, no account, everything in your browser.",
+      "color": "#a8643f",
+      "adapter": "pucks",
+      "path": "roadmap"
+    },
+    {
+      "repo": "tor2dbear/frames",
+      "name": "frames",
+      "blurb": "Device frames as one web component — a phone and a window around a screenshot or a live page.",
+      "color": "#6b7a8f",
+      "adapter": "pucks",
+      "path": "roadmap"
     }
   ]
 }
