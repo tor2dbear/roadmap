@@ -36,6 +36,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The shared part of the gate (tor2dbear/shared): .shared/ untouched and kept out of what is
+  # served. No changelog here (CLAUDE.md → Local deviations).
+  # PRs only: the shared workflow checks out the run's own ref, which for a manual dispatch is
+  # the branch it was started from, not the PR's code.
+  fleet:
+    if: github.event_name == 'pull_request'
+    uses: tor2dbear/shared/.github/workflows/fleet-checks.yml@v1
+    with:
+      changelog: false
+
   check-and-preview:
     runs-on: ubuntu-latest
     steps:

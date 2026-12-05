@@ -164,8 +164,11 @@ export async function run() {
     for (const f of files) {
       // `roadmap/` is history — a landed puck describing what the deploy used to be —
       // and this file quotes the command in its own comments and assertions. Neither
-      // runs anything. Every other file is fair game.
+      // runs anything. Nor do the vendored shared rules' Markdown files (`.shared/**/*.md`):
+      // prose from tor2dbear/shared, describing other repos' deploy settings, and not ours to
+      // edit. Their scripts (`.shared/ci/*.mjs`) are still scanned. Every other file is fair game.
       if (f.startsWith("roadmap/") || f === "tests/shipping.test.mjs") continue;
+      if (f.startsWith(".shared/") && f.endsWith(".md")) continue;
       const text = await readFile(ROOT + f, "utf8");
       text.split("\n").forEach((line, i) => { if (INVOKE.test(line)) hits.push({ f, n: i + 1, line: line.trim() }); });
     }
