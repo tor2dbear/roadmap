@@ -8,6 +8,19 @@ source repo**, never here.
 agent-agnostic read/write contract (find what's ready via `blockedBy`, update
 pucks via the CLI). This file adds Claude-Code-specific detail on top.
 
+**Shared rules:** this repo follows the tor2dbear shared rules, vendored in
+[`.shared/`](.shared/AGENTS.md) — git and PRs, the review chain, versioning, Cloudflare, the
+roadmap convention's obligations, language. This file says what is particular to the
+aggregator, and `## Local deviations` at the end says where it differs. (`AGENTS.md` here is
+the *product's* agent contract, mirrored to tor2dbear/etapp, so the repo's own notes live in
+this file instead.)
+
+@.shared/AGENTS.md
+@.shared/adapters/claude-code.md
+@.shared/rules/git-and-pr.md
+@.shared/rules/review.md
+@.shared/rules/versioning.md
+
 ## Where truth lives
 
 - **Per-project roadmap** → in that project's own repo, following
@@ -1939,8 +1952,8 @@ truth, which is the "close thin, via GitHub" rule the write path already follows
   this board declares `syncWorkflow: "sync.yml"` in its own config, which is a file the
   mirror never touches.
 
-**Deployment is `wrangler deploy` from CI** (Pattern B in
-`tor2dbear.com/CONVENTIONS.md`; config in `wrangler.jsonc`, served at
+**Deployment is `wrangler deploy` from CI** ("Deploying from CI instead" in
+`.shared/rules/cloudflare.md`; config in `wrangler.jsonc`, served at
 `roadmap.tor2dbear.com`). It needs two GitHub secrets — `CLOUDFLARE_API_TOKEN`
 (an "Edit Cloudflare Workers" token, this account + the `tor2dbear.com` zone) and
 `CLOUDFLARE_ACCOUNT_ID` — and the Worker's own Cloudflare **Git build must stay
@@ -1968,3 +1981,25 @@ the gate + staging that `sync.yml` (deploy-on-push) doesn't provide:
   credentialed preview is gated to owner-authored PRs (`github.repository_owner`) so a
   branch pusher without Cloudflare access can't read the token via PR-controlled
   tooling; non-owner PRs still get the checks.
+
+## Local deviations
+
+From the shared rules in `.shared/`:
+
+- **`AGENTS.md` is the product's agent contract**, not this repo's notes: `export-product.mjs`
+  mirrors it to tor2dbear/etapp, so it must stay true for any instance. The aggregator's own
+  notes, and this list, live in `CLAUDE.md`. An agent that reads only `AGENTS.md` is pointed
+  here by its opening note.
+- **No changelog** (`.shared/rules/versioning.md`): the aggregator is a live instance with no
+  releases; `package.json`'s `1.0.0` is a placeholder. The fleet check runs without its
+  changelog part. (The *product*, tor2dbear/etapp, is where releases would belong.)
+- **Puck-only edits go straight to `main`** (`.shared/rules/git-and-pr.md`): a change to a
+  puck in `roadmap/*.md` — through the CLI, the board, or by hand as `AGENTS.md` describes — may
+  be committed to `main` without a PR, as the board's write path does. Code, workflows, docs and
+  config go through a PR.
+- **Swedish in tests and pucks** (`.shared/rules/language.md`): the test suite's assertion
+  messages and many pucks are in Swedish, and may stay so. New code, comments, commits and PR
+  titles are in English.
+- **Deploy from CI, hourly** (`.shared/rules/cloudflare.md` describes this as the exception it
+  is): `sync.yml` harvests and deploys on a schedule as well as on push to `main`, because the
+  data comes from other repos.

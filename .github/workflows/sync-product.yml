@@ -73,7 +73,8 @@ jobs:
           # `workflow` scope, which SYNC_TOKEN deliberately doesn't have. Workflows
           # are per-repo scaffold (they ship with the template / a fresh clone),
           # not something the mirror keeps in sync.
-          rsync -a --delete --exclude='.git' --exclude='.github/workflows' \
+          # .shared/ is excluded too: the product keeps its own vendored rules, if it ever takes them in.
+          rsync -a --delete --exclude='.git' --exclude='.github/workflows' --exclude='.shared' \
             --exclude='sources.json' --exclude='board.config.json' --exclude='wrangler.jsonc' \
             "$RUNNER_TEMP/etapp-new/" "$RUNNER_TEMP/etapp/"
           cd "$RUNNER_TEMP/etapp"
