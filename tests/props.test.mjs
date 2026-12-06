@@ -617,7 +617,7 @@ export async function run({ open }) {
   }
   group("en dold bräda mäts inte, och listan hittas igen när pucken stängs");
   {
-    // **Fjärde ansiktet på regeln `CLAUDE.md` redan skriver tre gånger** — platsen i en
+    // **Fjärde ansiktet på regeln `docs/ui-decisions.md` redan skriver tre gånger** — platsen i en
     // kolumn, tabbstoppet och tangentbordets fokus behövde vart sitt svar på den, och det
     // här är det värsta av de fyra: vandringen misslyckas inte bara med att räkna ut en
     // plan, den *förstör* den som står där. Bakom en öppen puck är `#board`
