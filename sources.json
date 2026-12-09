@@ -75,6 +75,14 @@
       "color": "#6b7a8f",
       "adapter": "pucks",
       "path": "roadmap"
+    },
+    {
+      "repo": "tor2dbear/bombjakten",
+      "name": "Bombjakten",
+      "blurb": "A pencil-drawn game: catch twenty bombs and three barrels before the fuse runs out.",
+      "color": "#d8604c",
+      "adapter": "pucks",
+      "path": "roadmap"
     }
   ]
 }
