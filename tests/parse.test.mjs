@@ -13,9 +13,8 @@ import { group, eq, ok } from "./assert.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-// `parseIssue` sits inside app.js's IIFE and `formatValue` inside the CLI's module
-// scope; neither is exported, and parseIssue's only caller writes to GitHub, so the
-// board cannot be driven into it from a test without a token.
+// `parseIssue` sits inside app.js's IIFE and is not exported, and its only caller
+// writes to GitHub, so the board cannot be driven into it from a test without a token.
 //
 // Asserting against a hand-copied duplicate would be worse than no test: the copy
 // keeps passing after the real function changes, which is the exact failure this whole
@@ -40,11 +39,11 @@ async function lift(file, name, scope = {}) {
 
 export async function run() {
   const parseIssue = await lift("app.js", "parseIssue");
-  const cli = await readFile(ROOT + "scripts/roadmap.mjs", "utf8");
-  const typed = cli.match(/const TYPED_FIELDS = new Set\((\[[^\]]*\])\)/);
-  if (!typed) throw new Error("TYPED_FIELDS finns inte längre i scripts/roadmap.mjs");
-  const formatValue = await lift("scripts/roadmap.mjs", "formatValue",
-    { ...fm, TYPED_FIELDS: new Set(JSON.parse(typed[1])) });
+  // `formatValue` is format.js's now — the one encoder the board and the CLI share — and
+  // reaches this file through frontmatter.mjs's re-export, so the round trip below uses
+  // the real function rather than a lifted copy.
+  const { formatValue } = fm;
+  if (typeof formatValue !== "function") throw new Error("formatValue exporteras inte längre av scripts/lib/frontmatter.mjs");
 
   group("frontmatter läses som den skrevs");
   {
@@ -96,6 +95,38 @@ export async function run() {
       "ett citerat kommatecken delar inte posten");
     eq(fm('title: "a, b" # c').title, "a, b",
       "ett citat stänger värdet, och det som följer efter är en kommentar");
+  }
+
+  group("läsaren och skrivarna är överens om var ett fält slutar");
+  {
+    // Only an absent value opens a block sequence. `title: ""` used to open one, so the
+    // reader took the items below as the title while the writers replaced only the
+    // header line.
+    const tom = parseFrontmatter('---\ntitle: ""\n- a\n- b\nstatus: now\n---\n').data;
+    eq(tom.title, "", "en citerad tom sträng är en tom sträng, inte en lista");
+    // An unterminated quote is a typo: the comment after it is still a comment.
+    eq(parseFrontmatter('---\ntitle: "Fix login # TODO\n---\n').data.title, "Fix login",
+      "ett citat som aldrig stängs sväljer inte kommentaren efter sig");
+  }
+
+  group("tavlans skrivare skriver det CLI:t skriver");
+  {
+    // The board writes through format.js's setField since the port of etapp #6, so these
+    // are the board's writes as much as the CLI's — the two had their own copies before,
+    // and the board's wrote `@frontend` bare, `order` through String(), and refused a puck
+    // that opened with a BOM.
+    const { setField } = globalThis.__PUCK_FORMAT__;
+    const puck = "---\ntitle: T\nstatus: next\n---\n\nBody.\n";
+    const tag = setField(puck, "tags", ["@frontend", "release #1"]);
+    eq(parseFrontmatter(tag).data.tags, ["@frontend", "release #1"], "en tagg som YAML läser annorlunda citeras");
+    ok(/tags: \["@frontend", "release #1"\]/.test(tag), `och syns citerad i filen: ${tag.split("\n")[3]}`);
+    const rank = setField(puck, "order", 5e-7);
+    // YAML 1.1's float: a point in the mantissa. A bare `5e-7` is a string to PyYAML.
+    const line = rank.split("\n").find((l) => l.startsWith("order:")) || "";
+    ok(/^order: -?\d+\.\d*(e[-+]\d+)?$/.test(line), `en halverad rang skrivs som ett tal YAML läser som tal: ${line}`);
+    const bom = setField("\uFEFF" + puck, "status", "now");
+    ok(bom != null && bom.startsWith("\uFEFF---") && /status: now/.test(bom),
+      "en puck med BOM går att redigera, och behåller sin BOM");
   }
 
   group("skrivaren och läsaren möts");

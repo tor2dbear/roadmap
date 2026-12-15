@@ -262,8 +262,11 @@ def main():
         ("<blockquote>", "a blockquote"),
         ("<pre><code>", "a fenced block"),
         ('<th style="text-align:right">right</th>', "a right-aligned table cell"),
-        ("<p># The board", "an `#` heading shown as typed, outside the subset"),
-        ("<p>##### Fifth level is outside the subset</p>", "an `#####` heading shown as typed"),
+        # Two positions each for `#` and `#####`, and they are not the same claim: one
+        # with prose on both sides, and one at an edge — the fixture's very first line
+        # (no line before it at all) and a `#####` between two headings.
+        ("<p># The board", "an `#` heading on the document's first line, shown as typed"),
+        ("<p>##### Fifth level is outside the subset</p>", "an `#####` heading between headings, shown as typed"),
         ("<p># A first-level heading is outside the subset</p>",
          "an `#` heading on its own line, with prose immediately above and below it"),
         ("<p>##### A fifth-level heading is outside the subset</p>",
