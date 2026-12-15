@@ -1695,6 +1695,32 @@ export async function run({ open }) {
     eq(m.sistaNåbar, true, "och det sista chippet går att nå");
   }
 
+  group("toasten är en live-region från start, så att skärmläsare hör den");
+  {
+    // A region created at the moment of its first message has nothing to compare against,
+    // and screen readers announce changes, not arrivals: the old lazy toast was silent.
+    const p = await open("");
+    const t = await p.evaluate(() => [...document.querySelectorAll(".toast")].map((e) => ({
+      role: e.getAttribute("role"), live: e.getAttribute("aria-live"), text: e.textContent,
+    })));
+    eq(t.length, 1, "en toast-plats finns redan när sidan har laddat");
+    eq(t[0] && t[0].role, "status", "med role=status");
+    eq(t[0] && t[0].live, "polite", "och aria-live=polite");
+    eq(t[0] && t[0].text, "", "tom tills något ska sägas");
+
+    // A modal layer (the palette here; Settings and the sheets the same way) makes the rest of the
+    // body inert, which hides a live region from screen readers too. The toast stays out of that:
+    // Settings reports a failed save only through it.
+    await p.keyboard.press("Control+k");
+    await p.waitForFunction(() => [...document.body.children].some((n) => n.inert));
+    const live = await p.evaluate(() => {
+      const t = document.querySelector(".toast");
+      return { inert: t.inert, hidden: t.getAttribute("aria-hidden") };
+    });
+    eq(live.inert, false, "toasten är inte inert under ett modalt lager");
+    eq(live.hidden, null, "och inte aria-hidden");
+  }
+
   group("toasten lägger ut sig på sitt innehåll, inte på halva vyporten");
   {
     // A fixed box with `left` and no `right` shrink-to-fits inside the space from `left`
