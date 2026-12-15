@@ -23,6 +23,8 @@ const puck = (o) => {
   const fm = ["---", `title: ${o.title || o.slug}`, `status: ${o.status || "next"}`,
     "updated: 2026-09-01"];
   if (o.parent) fm.push(`parent: ${o.parent}`);
+  if (o.order != null) fm.push(`order: ${o.order}`);
+  if (o.issue != null) fm.push(`issue: ${o.issue}`);
   if (o.depends) fm.push(`depends: [${o.depends.join(", ")}]`);
   fm.push("---", "", "Body.", "");
   return fm.join("\n");
@@ -31,7 +33,7 @@ const puck = (o) => {
 // A repo on disk plus the config that points the harvester at it, then the script
 // itself. `ROADMAP_ROOT` keeps every written file inside the temp dir, so the run
 // cannot touch this checkout's own `data/`.
-async function harvest(pucks) {
+async function harvest(pucks, prev) {
   const dir = await mkdtemp(join(tmpdir(), "roadmap-harvest-"));
   const repo = join(dir, "local", "demo");
   await mkdir(join(repo, "roadmap"), { recursive: true });
@@ -39,9 +41,14 @@ async function harvest(pucks) {
   for (const p of pucks) await writeFile(join(repo, "roadmap", p.slug + ".md"), puck(p));
   await writeFile(join(dir, "root", "sources.json"), JSON.stringify({
     defaultBranch: "main",
-    sources: [{ repo: "acme/demo", name: "Demo", color: "#4a8580", adapter: "pucks", path: "roadmap" }],
+    sources: [{ repo: "acme/demo", name: "Demo", color: "#4a8580", adapter: "pucks", path: "roadmap" }]
+      // A second, empty source, only when a previous run is given: the guard under
+      // test is about *one* source going quiet while the others still answer.
+      .concat(prev ? [{ repo: "acme/tyst", name: "Tyst", color: "#806040", adapter: "pucks", path: "roadmap" }] : []),
   }));
+  if (prev) await mkdir(join(dir, "local", "tyst", "roadmap"), { recursive: true });
   await writeFile(join(dir, "root", "board.config.json"), JSON.stringify({ title: "T" }));
+  if (prev) await writeFile(join(dir, "root", "data", "roadmap.json"), JSON.stringify(prev));
   await exec("node", [join(ROOT, "scripts", "harvest.mjs")], {
     env: { ...process.env, ROADMAP_ROOT: join(dir, "root"), ROADMAP_LOCAL_ROOT: join(dir, "local") },
   });
@@ -107,5 +114,35 @@ export async function run() {
     const cyklade = ["a", "b"].filter((s) => (by[s].signals || []).some((x) => x.type === "parent-cycle"));
     ok(cyklade.length > 0, `cykeln flaggas: ${JSON.stringify(cyklade)}`);
     ok(by.a.progress == null || by.a.progress.total < 3, "och ingen rollup räknar sig själv runt loopen");
+  }
+
+  group("ett värde som inte går att läsa blir frånvarande, inte fel");
+  {
+    // `order: high` was NaN, and a NaN comparand made the sort reorder *other* pucks
+    // depending on arrival order. `issue: #123` became a request for `/issues/NaN`.
+    const by = await harvest([
+      { slug: "skrap", order: "high", issue: "'#123'" },
+      { slug: "forsta", order: 10 },
+      { slug: "andra", order: 20 },
+    ]);
+    eq(by.skrap.order, null, "en ordning som inte är ett tal är ingen ordning");
+    eq(by.skrap.issue, null, "och en issue som inte är ett tal är ingen issue");
+    eq(by.forsta.order, 10, "medan riktiga tal står kvar");
+  }
+
+  group("en källa som tystnar publiceras inte som tom");
+  {
+    // One source answering zero pucks, where it had some last run, republished the
+    // board without that repo — every cross-repo reference into it then flagged as
+    // missing. A 404 and a missing directory both arrive as a clean `[]`, so the test
+    // is the count, not an error.
+    let threw = null;
+    try {
+      await harvest([{ slug: "kvar" }], { sources: [{ repo: "acme/tyst", count: 3 }], items: [] });
+    } catch (e) { threw = e; }
+    ok(threw && /acme\/tyst/.test(String(threw.stderr || threw)),
+      `skörden vägrar när en av två källor gått från 3 till 0, och säger vilken: ${threw ? String(threw.stderr).split("\n").find((l) => /Refus/.test(l)) : "skrev"}`);
+    const by = await harvest([{ slug: "kvar" }], { sources: [{ repo: "acme/tyst", count: 0 }], items: [] });
+    ok(by.kvar, "men en källa som var tom redan förra gången får vara tom");
   }
 }

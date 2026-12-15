@@ -7,7 +7,8 @@
 // today's code with the checks the old one never had.
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { parseFrontmatter } from "../scripts/lib/frontmatter.mjs";
+import * as fm from "../scripts/lib/frontmatter.mjs";
+const { parseFrontmatter } = fm;
 import { group, eq, ok } from "./assert.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -21,7 +22,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 // suite exists to avoid. So the check lifts each function's *own source* out of the
 // file by name and evaluates that. Rename or delete one and `lift` throws with the
 // name it could not find, rather than quietly measuring nothing.
-async function lift(file, name) {
+async function lift(file, name, scope = {}) {
   const src = await readFile(ROOT + file, "utf8");
   const head = src.indexOf("function " + name + "(");
   if (head === -1) throw new Error(`${name} finns inte längre i ${file}`);
@@ -31,12 +32,19 @@ async function lift(file, name) {
     else if (src[j] === "}" && --depth === 0) { end = j + 1; break; }
   }
   if (end === -1) throw new Error(`hittade inte slutet på ${name} i ${file}`);
-  return new Function("return (" + src.slice(head, end) + ")")();
+  // `scope` supplies the names the lifted function calls but does not define — its
+  // collaborators, imported for real rather than copied, for the same reason as above.
+  const names = Object.keys(scope);
+  return new Function(...names, "return (" + src.slice(head, end) + ")")(...names.map((n) => scope[n]));
 }
 
 export async function run() {
   const parseIssue = await lift("app.js", "parseIssue");
-  const formatValue = await lift("scripts/roadmap.mjs", "formatValue");
+  const cli = await readFile(ROOT + "scripts/roadmap.mjs", "utf8");
+  const typed = cli.match(/const TYPED_FIELDS = new Set\((\[[^\]]*\])\)/);
+  if (!typed) throw new Error("TYPED_FIELDS finns inte längre i scripts/roadmap.mjs");
+  const formatValue = await lift("scripts/roadmap.mjs", "formatValue",
+    { ...fm, TYPED_FIELDS: new Set(JSON.parse(typed[1])) });
 
   group("frontmatter läses som den skrevs");
   {
@@ -52,8 +60,12 @@ export async function run() {
       "efterföljande kommentar hör inte till värdet");
     eq(parseFrontmatter("---\ntitle: C# tips\n---\n").data.title, "C# tips",
       "men en brädgård utan blanksteg före är text");
-    eq(parseFrontmatter("---\ntitle: #123\n---\n").data.title, "#123",
-      "och ett värde som börjar med brädgård är också text");
+    // This used to assert "#123" — a bare value opening with `#`, kept as text. YAML
+    // reads it as an empty value followed by a comment, and pucks are read by other
+    // people's tools too, so the reader now agrees with YAML and the writer quotes it
+    // (the round trip below holds that). Changed with the port of tor2dbear/etapp #1.
+    ok(!parseFrontmatter("---\ntitle: #123\n---\n").data.title,
+      "ett värde som börjar med brädgård efter blanksteg är en kommentar, som i YAML");
 
     eq(parseFrontmatter('---\ntitle: "En \\"sak\\""\n---\n').data.title, 'En "sak"',
       "escaper i dubbelcitat avkodas");
@@ -63,6 +75,27 @@ export async function run() {
       "ett citerat värde med hakparentes är en sträng, inte en lista");
     eq(parseFrontmatter("---\ntags: [a, b]\n---\n").data.tags, ["a", "b"],
       "en riktig lista är fortfarande en lista");
+  }
+
+  group("läsaren tappar inget av det författaren skrev");
+  {
+    // From the codebase review that ran in tor2dbear/etapp (#1). Every defect had one
+    // shape: the reader and the writer disagreed, and the disagreement resolved in the
+    // direction that made a puck look readier than it was. Ported here when the mirror
+    // was found to have overwritten that repo.
+    const fm = (s) => parseFrontmatter("---\n" + s + "\n---\n").data;
+    eq(fm("depends: [a, b] # obs").depends, ["a", "b"],
+      "en kommentar efter en lista gör den inte till en sträng");
+    eq(fm("depends:\n  - a\n  - b").depends, ["a", "b"],
+      "en blocklista läses — den tappades förut, och puckens blockerare med den");
+    eq(fm("tags:\n- ui\n- api\nstatus: now").status, "now",
+      "och fältet efter blocklistan läses fortfarande");
+    ok(!fm("depends: # inget än").depends || fm("depends: # inget än").depends.length === 0,
+      `en kommentar öppnar inte ett värde: ${JSON.stringify(fm("depends: # inget än").depends)}`);
+    eq(fm('tags: ["release,one", two]').tags, ["release,one", "two"],
+      "ett citerat kommatecken delar inte posten");
+    eq(fm('title: "a, b" # c').title, "a, b",
+      "ett citat stänger värdet, och det som följer efter är en kommentar");
   }
 
   group("skrivaren och läsaren möts");
