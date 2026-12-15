@@ -20,7 +20,7 @@
 //
 // Node builtins only; the product's workflow does not install anything.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -49,17 +49,31 @@ export function lastMirror(dir) {
   return null;
 }
 
-const bytes = (p) => (existsSync(p) ? readFileSync(p) : null);
-const same = (a, b) => (a === null || b === null ? a === b : a.equals(b));
+// What rsync -a would carry: the bytes, the executable bit, and for a link its target.
+// Comparing bytes alone missed a product commit that only ran `chmod +x` — rsync would put
+// the old mode back. Read with lstat so a link is compared as a link, not followed.
+const state = (p) => {
+  let st;
+  try { st = lstatSync(p); } catch { return null; }
+  if (st.isSymbolicLink()) return "link:" + readlinkSync(p);
+  return { exec: (st.mode & 0o111) !== 0, bytes: readFileSync(p) };
+};
+const same = (a, b) => {
+  if (a === null || b === null || typeof a === "string" || typeof b === "string") return a === b;
+  return a.exec === b.exec && a.bytes.equals(b.bytes);
+};
 
 // Paths changed in the product since the mirror's commit, that the export would change
 // again. `--no-renames`: a move reports both ends, and needs no blob contents to decide.
+// `-z`: names NUL-terminated and unquoted. Line output quotes a non-ASCII name
+// (`"r\303\244ksm\303\266rg\303\245s.md"`), so the file read under that spelling did not
+// exist on either side and compared equal — an authored `räksmörgås.md` passed unseen.
 export function atRisk(productDir, exportDir, mirrorSha) {
-  const changed = git(productDir, "diff", "--name-only", "--no-renames", mirrorSha, "HEAD")
-    .split("\n").map((l) => l.trim()).filter(Boolean);
+  const changed = git(productDir, "diff", "--name-only", "-z", "--no-renames", mirrorSha, "HEAD")
+    .split("\0").filter((f) => f !== "");
   return changed
     .filter((f) => !SAFE.some((re) => re.test(f)))
-    .filter((f) => !same(bytes(path.join(productDir, f)), bytes(path.join(exportDir, f))));
+    .filter((f) => !same(state(path.join(productDir, f)), state(path.join(exportDir, f))));
 }
 
 const isMain = (() => {

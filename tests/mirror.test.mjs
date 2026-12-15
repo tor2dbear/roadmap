@@ -4,6 +4,7 @@ import { mkdtemp, writeFile, mkdir, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
+import { chmodSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { group, eq, ok } from "./assert.mjs";
 import { MIRROR_SUBJECT } from "../scripts/check-mirror.mjs";
@@ -34,6 +35,7 @@ async function scene() {
   return {
     commit: async (subject, files) => { await put(prod, files); git("add", "-A"); git("commit", "-q", "--allow-empty", "-m", subject); day++; },
     exportHas: (files) => put(exp, files),
+    chmod: (f, mode) => chmodSync(join(prod, f), mode),
     git,
     run: () => {
       try { return { code: 0, out: execFileSync("node", [SCRIPT, prod, exp], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }) }; }
@@ -109,6 +111,26 @@ export async function run() {
     await s.commit(MIRROR_SUBJECT, { "app.js": "v1" });
     await s.commit("move", { "app.js": null, "data/app.js": "v1" });
     eq(s.run().code, 1, "en flytt in under data/ gömmer inte att app.js togs bort");
+    await s.done();
+  }
+  {
+    // A non-ASCII name: git quotes it in line output, and a guard reading that spelling
+    // found the file on neither side and let it be deleted.
+    const s = await scene();
+    await s.commit(MIRROR_SUBJECT, { "app.js": "v1" });
+    await s.exportHas({ "app.js": "v1" });
+    await s.commit("docs", { "räksmörgås.md": "x" });
+    eq(s.run().code, 1, "en fil med å, ä och ö i namnet som exporten saknar stoppar speglingen");
+    await s.done();
+  }
+  {
+    // Only the mode changed: rsync -a would put the old one back.
+    const s = await scene();
+    await s.commit(MIRROR_SUBJECT, { "run.sh": "echo" });
+    await s.exportHas({ "run.sh": "echo" });
+    s.chmod("run.sh", 0o755);
+    s.git("add", "-A"); s.git("commit", "-q", "-m", "make it executable");
+    eq(s.run().code, 1, "en ren chmod +x i produkten som exporten saknar stoppar speglingen");
     await s.done();
   }
   {
