@@ -406,6 +406,13 @@ truth, which is the "close thin, via GitHub" rule the write path already follows
   this board declares `syncWorkflow: "sync.yml"` in its own config, which is a file the
   mirror never touches.
 
+**A source that goes quiet is reported, not dropped.** One that had pucks in the previous
+payload and returns none — a repo gone private, a renamed branch, a moved `roadmap/` all
+arrive as a clean zero — gets a `sources[].error`, printed in the digest. `pr-preview.yml`
+fails its gate on that error; `sync.yml` still deploys every source that answered. "The
+previous payload" is the committed `data/roadmap.json`, which here is a frozen snapshot, so
+the check covers the sources in it and not the ones added since.
+
 **Deployment is `wrangler deploy` from CI** ("Deploying from CI instead" in
 `.shared/rules/cloudflare.md`; config in `wrangler.jsonc`, served at
 `roadmap.tor2dbear.com`). It needs two GitHub secrets — `CLOUDFLARE_API_TOKEN`

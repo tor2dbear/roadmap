@@ -25,7 +25,7 @@ import { readFile, writeFile, mkdir, readdir } from "node:fs/promises";
 import { existsSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { STATUSES, PRIORITIES, slugify, normalizeDate, normalizeNumber } from "./lib/adapters.mjs";
+import { STATUSES, PRIORITIES, slugify, normalizeDate, normalizeNumber, normalizeIssue } from "./lib/adapters.mjs";
 import { stripComment, stripQuotes, parseList, encodeItem, encodeScalar, encodeNumber } from "./lib/frontmatter.mjs";
 
 const TODAY = new Date().toISOString().slice(0, 10);
@@ -149,12 +149,17 @@ function setField(text, key, value) {
 // ranked 20 was one `renumber` skipped and `move` sorted among the unranked — then
 // wrote that back. It is not only `order`; every field read here had the comment on
 // it. For a list field, use getList.
+//
+// And decoded, for the same reason: the writer quotes a value that would not read back
+// as the same string bare (`"2fa-login"`, `"20"`), so a reader that stopped at the
+// comment handed the quotes on as part of the value — `parent`'s cycle walk then looked
+// for a puck called `"2fa-login"`, found none, and let the loop be written.
 function getField(text, key) {
   const { lines } = splitText(text);
   const range = frontmatterRange(lines);
   if (!range) return null;
   const at = fieldLines(lines, range, key);
-  return at ? at.value : null;
+  return at ? stripQuotes(at.value) : null;
 }
 
 // A list field's items, decoded. Both spellings land here: an inline `[a, b]` through
@@ -334,8 +339,8 @@ async function cmdIssue() {
   // Validated here rather than left to Number(), which turns a typo into NaN — and
   // `issue: NaN` is written, reported as a success, and then read back as null by
   // the harvester. The link and both drift signals disappear with nothing said.
-  const n = normalizeNumber(num);
-  if (n == null) fail(`issue must be a number — got "${num}"`);
+  const n = normalizeIssue(num);
+  if (n == null) fail(`issue must be a positive whole number — got "${num}"`);
   const { path: p, text } = await readPuckOrFail(slug);
   let out = setField(text, "issue", n);
   out = setField(out, "updated", TODAY);
@@ -527,7 +532,7 @@ async function listPucks() {
     const text = await readFile(file, "utf8");
     pucks.push({
       slug,
-      title: stripQuotes(getField(text, "title") || slug),
+      title: getField(text, "title") || slug,
       status: getField(text, "status") || "inbox",
       updated: getField(text, "updated") || "",
     });

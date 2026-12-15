@@ -56,6 +56,7 @@ async function harvest(pucks, prev) {
   await rm(dir, { recursive: true, force: true });
   const by = {};
   data.items.forEach((i) => { by[i.slug] = i; });
+  Object.defineProperty(by, "sources", { value: data.sources }); // not a slug
   return by;
 }
 
@@ -128,6 +129,9 @@ export async function run() {
     eq(by.skrap.order, null, "en ordning som inte är ett tal är ingen ordning");
     eq(by.skrap.issue, null, "och en issue som inte är ett tal är ingen issue");
     eq(by.forsta.order, 10, "medan riktiga tal står kvar");
+    const by2 = await harvest([{ slug: "hex", issue: "0x10", order: "' '" }]);
+    eq(by2.hex.issue, null, "en issue i hex pekar inte på #16");
+    eq(by2.hex.order, null, "och en blank ordning är ingen ordning, inte 0");
   }
 
   group("en källa som tystnar publiceras inte som tom");
@@ -136,13 +140,18 @@ export async function run() {
     // board without that repo — every cross-repo reference into it then flagged as
     // missing. A 404 and a missing directory both arrive as a clean `[]`, so the test
     // is the count, not an error.
-    let threw = null;
-    try {
-      await harvest([{ slug: "kvar" }], { sources: [{ repo: "acme/tyst", count: 3 }], items: [] });
-    } catch (e) { threw = e; }
-    ok(threw && /acme\/tyst/.test(String(threw.stderr || threw)),
-      `skörden vägrar när en av två källor gått från 3 till 0, och säger vilken: ${threw ? String(threw.stderr).split("\n").find((l) => /Refus/.test(l)) : "skrev"}`);
+    // It is recorded as that source's error, not thrown: this instance never commits
+    // `data/`, so "the previous run" is a frozen snapshot, and a throw would stop every
+    // deploy for good the day a source emptied its roadmap. `pr-preview.yml` fails the
+    // gate on a source error; the board still deploys with the sources that answered.
+    const tyst = await harvest([{ slug: "kvar" }], { sources: [{ repo: "acme/tyst", count: 3 }], items: [] });
+    const fel = (tyst.sources.find((s) => s.repo === "acme/tyst") || {}).error;
+    ok(/no pucks/.test(fel || ""),
+      `en källa som gått från 3 till 0 bär ett fel i stället för att tyst bli tom: ${JSON.stringify(fel)}`);
+    ok(tyst.kvar, "och resten av tavlan skördas ändå");
     const by = await harvest([{ slug: "kvar" }], { sources: [{ repo: "acme/tyst", count: 0 }], items: [] });
+    ok(!(by.sources.find((s) => s.repo === "acme/tyst") || {}).error,
+      "en källa som var tom redan förra gången får vara tom utan fel");
     ok(by.kvar, "men en källa som var tom redan förra gången får vara tom");
   }
 }

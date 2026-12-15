@@ -352,27 +352,31 @@ async function main() {
   // missing local directory with `[]`, so a repo gone private, a renamed default
   // branch and a moved `roadmap/` — the ways this actually happens — all arrive as a
   // clean zero. A source that had pucks last run and has none now is the thing worth
-  // refusing, however quietly it got there.
+  // flagging, however quietly it got there.
+  //
+  // What happens next differs from the product, where this was written. There the
+  // harvest commits `data/` and a previous run is always at hand, so refusing to write
+  // was the safe answer. This instance builds `data/` fresh in CI and never commits it
+  // back: the file read here is a snapshot frozen in August. Throwing against that
+  // would stop every hourly deploy for good the day one of its sources emptied its
+  // roadmap, and turn every non-owner PR red the moment a private source was skipped.
+  // So the regression is recorded as that source's error instead — the same way a
+  // source that fails outright is — which `pr-preview.yml` fails the gate on (unless
+  // it skipped the source on purpose), and the digest prints. The board still deploys
+  // with every source that answered, as `sync.yml` promises.
   //
   // A repo that has legitimately emptied its roadmap trips this too, which is the
   // right way round: that is a person's decision to confirm, not a silent one to
-  // discover later, and the message says how.
+  // discover later.
   const prev = await readJsonIfExists(path.join(ROOT, "data", "roadmap.json"));
-  const regressed = sources.filter((s) => {
-    if (s.count > 0) return false;
+  for (const s of sources) {
+    if (s.count > 0 || s.error) continue;
     const before = prev && (prev.sources || []).find((p) => p.repo === s.repo);
-    return Boolean(before && before.count > 0);
-  });
-  if (regressed.length) {
-    throw new Error(
-      "Refusing to overwrite existing data: " +
-        regressed
-          .map((s) => `${s.repo} (${s.error || "no error — the source returned no pucks"})`)
-          .join("; ") +
-        " — harvested 0 items but had items in the previous run.\n" +
-        "If a source has genuinely emptied its roadmap, drop it from sources.json or " +
-        "let the next run through once its data/roadmap.json entry is gone.",
-    );
+    if (before && before.count > 0) {
+      s.error = `returned no pucks, but had ${before.count} in the previous payload — ` +
+        "unreachable, or its roadmap was emptied on purpose";
+      console.error(`  ⚠ ${s.repo}: ${s.error}`);
+    }
   }
 
   // Reconcile pucks that link an issue against its real GitHub state.
