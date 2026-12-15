@@ -119,6 +119,14 @@ jobs:
       - name: Markdown judge
         run: python3 scripts/check-markdown.py
 
+      # `depends:` is authored once and derived twice: by the harvester for the payload,
+      # and again by the board, so `blockedBy` and `blocks` do not wait for the next
+      # harvest after an edit. The probe lifts both derivations out of the files that
+      # ship and runs them on the same graphs, and the judge derives the answer a third
+      # time, in Python, so "they agree" cannot mean "they are the same mistake".
+      - name: Dependency graph
+        run: python3 scripts/check-dependencies.py
+
       # Cached on the Playwright version, so a run that changes nothing about the browser
       # restores in a few seconds instead of pulling ~100 MB again.
       - name: Resolve the Playwright version

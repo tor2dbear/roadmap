@@ -154,4 +154,33 @@ export async function run() {
       "en källa som var tom redan förra gången får vara tom utan fel");
     ok(by.kvar, "men en källa som var tom redan förra gången får vara tom");
   }
+
+  group("en referens är en referens, hur den än stavas");
+  {
+    // `auth` and `acme/demo#auth`, written from inside acme/demo, name the same puck.
+    // Both derivations counted them as two blockers. From tor2dbear/etapp #8.
+    const by = await harvest([
+      { slug: "auth", status: "next" },
+      { slug: "ui", depends: ["auth", "acme/demo#auth"] },
+    ]);
+    eq(by.ui.blockedBy.length, 1, `en blockerare, inte två: ${JSON.stringify(by.ui.blockedBy)}`);
+    eq((by.auth.blocks || []).length, 1, `och den blockerar en puck en gång: ${JSON.stringify(by.auth.blocks)}`);
+  }
+
+  group("varje puck i en beroendeloop flaggas");
+  {
+    // The walk flagged only the path that closed a loop, so a puck reached by a second
+    // route waited for itself unflagged. Here the walk closes a → b → a first and is done
+    // with b; c then reaches b, already finished, so the old walk never saw that
+    // c → b → a → c is a loop too.
+    const by = await harvest([
+      { slug: "a", depends: ["b", "c"] },
+      { slug: "b", depends: ["a"] },
+      { slug: "c", depends: ["b"] },
+      { slug: "fri", depends: ["a"] },
+    ]);
+    const loop = (x) => (by[x].signals || []).some((g) => g.type === "dependency-cycle");
+    eq(["a", "b", "c"].filter(loop), ["a", "b", "c"], "alla tre i loopen flaggas");
+    ok(!loop("fri"), "men den som bara väntar på loopen är inte med i den");
+  }
 }

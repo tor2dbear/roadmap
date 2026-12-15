@@ -53,4 +53,31 @@ export async function run() {
     ok(/issue: 42/.test(await r.read("ett")), "som ett tal");
     await r.done();
   }
+
+  group("en kvalificerad självreferens känns igen när repot är deklarerat");
+  {
+    // `x` and `acme/demo#x`, inside acme/demo, are one reference. The CLI can only know
+    // that when the repo says which repo it is — `repo:` in roadmap/README.md — and
+    // then refuses to make a puck block itself either way it is spelled.
+    const r = await repo({ x: puck("X"), README: "---\nrepo: acme/demo\n---\n\n# Roadmap\n" });
+    eq(await r.run("depends", "x", "+x"), 1, "x kan inte blockera sig själv");
+    eq(await r.run("depends", "x", "+acme/demo#x"), 1, "inte heller stavat med repot");
+    ok(!/depends:/.test(await r.read("x")), "och inget skrevs");
+    // This repo with no slug is no reference at all. An empty slug joined to the
+    // convention doc's path and passed the existence check.
+    eq(await r.run("depends", "x", "+acme/demo#"), 1, "+acme/demo# vägras");
+    eq(await r.run("parent", "x", "acme/demo#"), 1, "även som parent");
+    ok(!/depends:|parent:/.test(await r.read("x")), "och inget skrevs");
+    await r.done();
+  }
+
+  group("--clear frågar inte vilket repo det är");
+  {
+    // A typo in the declaration fails every command that needs it — but clearing needs
+    // no key, and it should not be the one thing you cannot do.
+    const r = await repo({ x: puck("X", "depends: [a]\n"), a: puck("A"), README: "---\nrepo: trasig\n---\n" });
+    eq(await r.run("depends", "x", "--clear"), 0, "--clear går igenom med en trasig deklaration");
+    ok(!/depends:/.test(await r.read("x")), "och listan är borta");
+    await r.done();
+  }
 }

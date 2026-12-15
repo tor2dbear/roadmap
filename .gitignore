@@ -6,3 +6,6 @@ scratchpad-*.png
 *.tmp.*
 .wrangler/
 wrangler-out.txt
+# Python writes one of these the moment a judge in scripts/ is imported rather than
+# run. Nothing generated belongs in the tree.
+__pycache__/
