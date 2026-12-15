@@ -11016,7 +11016,14 @@
 
 
   // Toast
-  var toastEl, toastTimer;
+  // The slot exists from the start, as a polite live region. A screen reader announces a
+  // change to a region it already knows; one created at the moment of the first message,
+  // as this used to be, has nothing to compare against and stays silent — so "Synced" and
+  // every commit receipt went unheard.
+  var toastEl = el("div", "toast"), toastTimer;
+  toastEl.setAttribute("role", "status");
+  toastEl.setAttribute("aria-live", "polite");
+  document.body.appendChild(toastEl);
   // Every clause that promises the commit will become live somewhere. `live in ~1 min` is
   // the hourly harvest; `live after next sync` is the same promise worded for a delete
   // and for the workspace settings. The demo makes no commit, so both are untrue there —
@@ -11029,7 +11036,6 @@
   var DEMO_PROMISE = / — live (?:in ~1 min|after next sync)/g;
   function toast(msg, isErr) {
     if (DEMO) msg = String(msg).replace(DEMO_PROMISE, " — in this browser only");
-    if (!toastEl) { toastEl = el("div", "toast"); document.body.appendChild(toastEl); }
     toastEl.textContent = msg;
     toastEl.className = "toast show" + (isErr ? " err" : "");
     clearTimeout(toastTimer);
