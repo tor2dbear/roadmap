@@ -116,6 +116,13 @@ detaljvy, skrivväg, loopvägran) plus sex tidigare sviter som regression, och
 harvestern körd mot en fixtur som täcker samma repo, cross-repo, saknad förälder,
 självförälder och tvåcykel.
 
+## Sedan dess
+
+**2026-12 — referensregeln har flyttat** (portat från tor2dbear/etapp #8). `refKey()`, som
+`parent:` löses med, bor nu i `format.js` och delas av tavlan, harvestern och CLI:t.
+`parent` går också genom CLI:ts `localRef`, så `roadmap parent x ägare/repo#x` inifrån
+samma repo vägras som en egen etapp i stället för att skrivas och kapas vid nästa skörd.
+
 ## Medvetet inte byggt
 - **Mer än två nivåer på tavlan.** Fältet är självrefererande så djupet är gratis i
   datan, men kolumnerna renderar en nivå: en etapp och dess puckar.

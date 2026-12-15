@@ -100,6 +100,17 @@ payloaden. Webbsviterna matar in handskrivna payloads och kan därför bara fån
 tavlan; deriveringen behövde sitt eget nät. Det var också det som lät mig verifiera
 spegel-invarianten över hela datan i stället för på ett exempel.
 
+## Sedan dess
+
+**2026-12 — en referens är en referens** (portat från tor2dbear/etapp #8, som gjordes i
+septembergranskningen och skrevs över av produktspegeln). `refKey()` bor inte längre i
+harvestern utan i `format.js`, där tavlan, harvestern och CLI:t når samma regel; de hade
+glidit isär till fyra versioner. `auth` och `ägare/repo#auth` inifrån samma repo räknas
+nu som en blockerare, inte två. Och loopar flaggas per starkt sammanhängande komponent
+(Tarjan): förut flaggades bara vägen som slöt loopen, så en puck som nåddes en andra väg
+väntade på sig själv utan flagga — trots att texten ovan sa att varje puck i loopen
+flaggas. CLI:t vet vilket repo det är genom `repo:` i `roadmap/README.md`.
+
 ## Medvetet inte byggt
 - **Graf och kritisk väg.** "Vad blockerar flest" är nu en sortering bort — `blocks[]`
   finns i datan — men vyn väntar tills någon faktiskt vill ha den.
