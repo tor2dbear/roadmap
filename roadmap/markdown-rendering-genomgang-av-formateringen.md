@@ -116,6 +116,17 @@ två egna kontroller i `tests/chrome.test.mjs`, i samma form som kodradens — s
 390 *och* tabellen är fortfarande bred i sin egen scroll — och sabotaget som låter
 cellerna bryta var som helst fäller den andra medan den första står kvar.
 
+## Sedan dess
+
+**2026-12 — radslut och rubriker utanför delmängden** (portat från tor2dbear/etapp #4,
+som gjordes i septembergranskningen och skrevs över av produktspegeln). Renderaren delade
+bara på `\n`. JS räknar `\r`, U+2028 och U+2029 som radslut också, så `(.*)$` kom aldrig
+förbi dem, och med CRLF vek sig varje rubrik och listpunkt in i stycket. Nu delar den på
+alla fem. `#`, `#####` och fotnotsdefinitioner bryter stycket som resten av det okända.
+Verifieringen har fått en till text, `tests/markdown.contract.md`, som
+`scripts/check-markdown.py` dömer med en riktig HTML-parser i alla radslut i varje PR.
+Den svenska fixturen ovan står kvar som den var.
+
 ## Open questions
 
 - Hur långt ska den lilla parsern sträcka sig innan det är värt ett riktigt
