@@ -111,6 +111,14 @@ shape for one line, and at four it draws a lozenge whose curve cuts into the fir
 last rows — and `text-wrap: balance` evens a two-line message rather than leaving an
 orphan.
 
+It was also silent. The element was created at the first message, with no `role` and no
+`aria-live`, and a screen reader announces a *change* to a region it already knows, not
+an arrival — so "Synced" and every commit receipt reached nobody who could not see them.
+The slot now exists from load as `role="status"`, `aria-live="polite"`, empty until
+something is said (`tests/chrome.test.mjs`, which fails on the lazy version). Its bottom
+adds `env(safe-area-inset-bottom)`, which is 0 until the page reaches under the home
+indicator (`viewport-fit=cover`) and right once it does.
+
 ## UI: the list is a tree, and `groupsOf` already held it
 
 Under `group=parent` the list nests. The flat `[{key,label,items}]` both renderers share
