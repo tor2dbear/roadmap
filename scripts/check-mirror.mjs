@@ -56,6 +56,10 @@ const state = (p) => {
   let st;
   try { st = lstatSync(p); } catch { return null; }
   if (st.isSymbolicLink()) return "link:" + readlinkSync(p);
+  // A file that became a directory is listed under its old path, which is now a directory:
+  // reading it threw EISDIR and the guard crashed even when the export matched. Its
+  // contents are listed as paths of their own, so the directory itself is only a kind.
+  if (st.isDirectory()) return "dir";
   return { exec: (st.mode & 0o111) !== 0, bytes: readFileSync(p) };
 };
 const same = (a, b) => {

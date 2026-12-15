@@ -134,6 +134,18 @@ export async function run() {
     await s.done();
   }
   {
+    // A file replaced by a directory, already ported: the old path is a directory on both
+    // sides now, and reading it as a file crashed the guard.
+    const s = await scene();
+    await s.commit(MIRROR_SUBJECT, { "lib": "file" });
+    await s.commit("split", { "lib": null });
+    await s.commit("split 2", { "lib/a.js": "a" });
+    await s.exportHas({ "lib/a.js": "a" });
+    const r = s.run();
+    eq(r.code, 0, `en fil som blivit en katalog, redan flyttad hit, går igenom: ${r.out.trim().split("\n")[0]}`);
+    await s.done();
+  }
+  {
     const s = await scene();
     await s.commit("fix: something", { "app.js": "x" });
     eq(s.run().code, 1, "utan någon tidigare spegling i historiken vägrar den");
