@@ -84,9 +84,23 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          for f in app.js scripts/*.mjs scripts/lib/*.mjs; do
+          for f in *.js scripts/*.mjs scripts/lib/*.mjs; do
             node --check "$f" && echo "ok: $f"
           done
+
+      # The format, judged by a parser that has never heard of this codebase. Our own
+      # reader accepts things no YAML parser does, so "it round-trips for us" was never
+      # evidence that a puck is valid to anyone else — and pucks are read by other
+      # people's tools in other people's repos. CI-only: nothing here ships.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Format judge (PyYAML)
+        run: |
+          set -euo pipefail
+          pip install --quiet pyyaml==6.0.3
+          python3 scripts/check-format.py
 
       # Cached on the Playwright version, so a run that changes nothing about the browser
       # restores in a few seconds instead of pulling ~100 MB again.

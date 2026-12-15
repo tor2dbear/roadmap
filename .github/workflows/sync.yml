@@ -32,6 +32,7 @@ on:
       - "scripts/**"
       - "index.html"
       - "app.js"
+      - "format.js"
       - "styles.css"
       - "wrangler.jsonc"
       - ".assetsignore"

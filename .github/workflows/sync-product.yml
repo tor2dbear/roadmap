@@ -18,6 +18,7 @@ on:
       - "scripts/export-product.mjs"
       - "index.html"
       - "app.js"
+      - "format.js"
       - "styles.css"
       - "fonts/**"
       - "CONVENTION.md"
@@ -98,7 +99,7 @@ jobs:
           # Mirror the full board (structure + logic + styles) so the demo stays in
           # sync with the tool. The demo's ribbon is config-driven (board data's
           # config.ribbon), not baked into index.html, so copying it is safe.
-          cp app.js styles.css index.html "$RUNNER_TEMP/site/demo/"
+          cp app.js format.js styles.css index.html "$RUNNER_TEMP/site/demo/"
           # The whole fonts directory, not just *.woff2: the OFL notice that has to
           # travel with the binaries is not a woff2, and copying only the binaries
           # would republish the fonts without the licence they ship under.
