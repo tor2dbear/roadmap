@@ -2957,7 +2957,9 @@
     var kids = document.body.children;
     for (var i = 0; i < kids.length; i++) {
       var n = kids[i];
-      var off = !!top && top.indexOf(n) === -1;
+      // The toast is a live region and never takes focus: hidden with the rest, a panel's error
+      // (a failed save in Settings, which reports only through the toast) would be silent.
+      var off = !!top && top.indexOf(n) === -1 && !n.hasAttribute("data-live");
       if ("inert" in n) n.inert = off;
       // Pre-`inert` browsers get the screen-reader half, which is the part a scrim
       // can't do at all. Tab is handled by the sheet's own trap either way.
@@ -11023,6 +11025,7 @@
   var toastEl = el("div", "toast"), toastTimer;
   toastEl.setAttribute("role", "status");
   toastEl.setAttribute("aria-live", "polite");
+  toastEl.setAttribute("data-live", ""); // left out of applyInert: heard over a panel too
   document.body.appendChild(toastEl);
   // Every clause that promises the commit will become live somewhere. `live in ~1 min` is
   // the hourly harvest; `live after next sync` is the same promise worded for a delete

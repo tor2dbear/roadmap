@@ -1707,6 +1707,18 @@ export async function run({ open }) {
     eq(t[0] && t[0].role, "status", "med role=status");
     eq(t[0] && t[0].live, "polite", "och aria-live=polite");
     eq(t[0] && t[0].text, "", "tom tills något ska sägas");
+
+    // A modal layer (the palette here; Settings and the sheets the same way) makes the rest of the
+    // body inert, which hides a live region from screen readers too. The toast stays out of that:
+    // Settings reports a failed save only through it.
+    await p.keyboard.press("Control+k");
+    await p.waitForFunction(() => [...document.body.children].some((n) => n.inert));
+    const live = await p.evaluate(() => {
+      const t = document.querySelector(".toast");
+      return { inert: t.inert, hidden: t.getAttribute("aria-hidden") };
+    });
+    eq(live.inert, false, "toasten är inte inert under ett modalt lager");
+    eq(live.hidden, null, "och inte aria-hidden");
   }
 
   group("toasten lägger ut sig på sitt innehåll, inte på halva vyporten");
