@@ -25,7 +25,13 @@ on:
       - "AGENTS.md"
       - "templates/**"
       - ".assetsignore"
+      - "scripts/check-mirror.mjs"
   workflow_dispatch:
+    inputs:
+      overwrite_product:
+        description: "Overwrite tor2dbear/etapp even though it has commits the mirror did not make (only after moving that work here)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -64,10 +70,25 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         env:
           TOKEN: ${{ secrets.SYNC_TOKEN }}
+          OVERWRITE_PRODUCT: ${{ inputs.overwrite_product }}
         run: |
           set -euo pipefail
           node scripts/export-product.mjs "$RUNNER_TEMP/etapp-new"
-          git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/tor2dbear/etapp.git" "$RUNNER_TEMP/etapp"
+          # History, not a single commit: the guard below walks back to the last mirror run.
+          # Treeless-of-blobs keeps it light.
+          git clone --filter=blob:none "https://x-access-token:${TOKEN}@github.com/tor2dbear/etapp.git" "$RUNNER_TEMP/etapp"
+          # Would this overwrite work somebody did in the product? In September nine
+          # reviewed PRs were merged straight into etapp, and the next run of this step
+          # deleted them without a word (6 943 lines; they came back as roadmap #66–#73).
+          # The guard compares content: a file changed in the product since the last mirror
+          # commit, which this export would change again, is work this run would destroy,
+          # and it stops here. Once that work is moved here the export carries it and the
+          # guard passes by itself; `overwrite_product` is for discarding it on purpose.
+          if [ "${OVERWRITE_PRODUCT:-}" = "true" ]; then
+            echo "::warning::overwrite_product set — skipping the guard on purpose."
+          else
+            node scripts/check-mirror.mjs "$RUNNER_TEMP/etapp" "$RUNNER_TEMP/etapp-new"
+          fi
           # keep the product repo's own sources.json / board.config.json (a live
           # instance may have customised them) — mirror only the engine, UI, docs.
           # Exclude .github/workflows: pushing workflow files needs the token's
@@ -89,8 +110,10 @@ jobs:
             git push
           fi
 
+      # A separate arrow: the product guard refusing must not freeze the demo too.
+      # `always()` drops the implicit success() of the step above.
       - name: Refresh demo board → tor2dbear/etapp-site
-        if: steps.gate.outputs.run == 'true'
+        if: always() && steps.gate.outputs.run == 'true'
         env:
           TOKEN: ${{ secrets.SYNC_TOKEN }}
         run: |
