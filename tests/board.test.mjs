@@ -12,6 +12,40 @@ async function hideColumn(page, label) {
 }
 
 export async function run({ open }) {
+  group("en trasig escape i adressen fäller inte tavlan");
+  {
+    // decodeURIComponent throws on a malformed escape, and the URL is read before the
+    // first paint — so `?q=50%` threw out of the boot and the board stopped at one
+    // column. From tor2dbear/etapp #5, lost to the mirror and ported back.
+    const hel = await open();
+    const kolumner = await hel.evaluate(() => document.querySelectorAll(".column").length);
+    for (const q of ["?q=50%", "?q=a%b", "?collapsed=%E0%A4%A"]) {
+      const p = await open(q);
+      const n = await p.evaluate(() => document.querySelectorAll(".column").length);
+      eq(n, kolumner, `${q} ritar hela tavlan`);
+    }
+
+    // One bad `%` used to cost the whole value: a link the board wrote (`%3A`) with a
+    // hand-typed `100%` after it kept its own escapes encoded and matched nothing.
+    // Read back from the address the board writes after boot: `status%3Anow` survives
+    // only if it was decoded; kept raw, it is re-encoded as `status%253Anow`.
+    const blandat = await open("?q=status%3Anow+100%25x%");
+    eq(await blandat.evaluate(() => location.search), "?q=status%3Anow+100%25x%25",
+      "de giltiga escapesen avkodas även när en är trasig");
+
+    // `#50%` threw *after* the render, so the board looked right and the hash listeners
+    // were never wired. Asked of the listener itself: a puck named in the hash afterwards
+    // has to open.
+    const hash = await open("#50%");
+    const id = await hash.evaluate(() => window.__ROADMAP__.items[0].id);
+    await hash.evaluate((x) => { location.hash = x; }, id);
+    await hash.waitForFunction(() => document.body.classList.contains("viewing-puck"), null, { timeout: 3000 })
+      .catch(() => {});
+    ok(await hash.evaluate(() => document.body.classList.contains("viewing-puck")),
+      "efter #50% lyssnar tavlan fortfarande på adressen");
+    await open.closeAll();
+  }
+
   group("standardbräda");
   {
     const p = await open();
