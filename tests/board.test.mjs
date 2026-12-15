@@ -12,6 +12,69 @@ async function hideColumn(page, label) {
 }
 
 export async function run({ open }) {
+  group("en nyckel som varje objekt ärver svarar inte i en tabell");
+  {
+    // Every table on the board is indexed by a string from outside, and a plain object
+    // answers for `constructor`, `toString` and the rest. `?sort=constructor` killed the
+    // board; a puck with `agent: constructor` killed the grouping and had the sidebar
+    // count "function Object() { [native code] }1". From tor2dbear/etapp #9, which was
+    // measured by hand in a browser there — here it is a test.
+    const hel = await open();
+    const kolumner = await hel.evaluate(() => document.querySelectorAll(".column").length);
+    // A board that dies before its first column never satisfies `open`, so a crash is
+    // caught and reported by name here rather than as a timeout that ends the file.
+    const försök = async (q, opts) => { try { return await open(q, opts); } catch (e) { return null; } };
+    const sort = await försök("?sort=constructor");
+    eq(sort && await sort.evaluate(() => document.querySelectorAll(".column").length), kolumner, "?sort=constructor ritar hela tavlan");
+    const förgiftad = (p) => {
+      p.items[0].agent = "constructor";
+      p.items[1].tags = ["constructor", "__proto__"];
+      p.items[2].owner = "__proto__";
+      return p;
+    };
+    const räkna = (p) => p.evaluate(() => document.querySelectorAll(".card, .list-row").length);
+    const sägerNative = (p) => p.evaluate(() => /native code/.test(document.body.textContent));
+    for (const q of ["?group=agent", "?layout=list&group=agent"]) {
+      const ren = await räkna(await open(q));
+      const p = await försök(q, { data: förgiftad });
+      eq(p && await räkna(p), ren, `${q}: varje puck syns, en gång, med en agent som heter constructor`);
+      ok(p && !(await sägerNative(p)), `${q}: ingen räknare säger "native code"`);
+    }
+
+    // Tags and owners are read by surfaces that only exist once opened: ⌘K counts tags,
+    // and the filter panel lists every label and owner with a count. Opened here, with
+    // the poisoned puck in the payload — a plain object answered "constructor" with the
+    // Object constructor, and the count came out as its source text plus one.
+    const p = await försök("", { data: förgiftad });
+    ok(p, "tavlan ritas med en tagg och en ägare som heter constructor");
+    if (p) {
+      await p.keyboard.press("Meta+k");
+      await p.waitForTimeout(250);
+      await p.keyboard.type("constructor");
+      await p.waitForTimeout(300);
+      const rader = await p.evaluate(() => [...document.querySelectorAll("#cmdkOverlay .row")].map((e) => e.textContent.replace(/\s+/g, " ").trim()));
+      ok(rader.some((t) => /constructor/.test(t)), `⌘K hittar taggen: ${JSON.stringify(rader.slice(0, 4))}`);
+      ok(!rader.some((t) => /native code|function/.test(t)), `och räknar den som ett tal: ${JSON.stringify(rader.slice(0, 4))}`);
+      await p.keyboard.press("Escape");
+      await p.waitForTimeout(150);
+      // On a plain object `n["__proto__"] = 1` sets the prototype and stores nothing, so
+      // a label or an owner by that name vanished from the panel without a word.
+      for (const [facett, väntat] of [["Labels", "#__proto__"], ["Owner", "@__proto__"]]) {
+        await p.locator("#filterBtn").click();
+        await p.waitForTimeout(200);
+        await p.locator(".fp-row").filter({ hasText: new RegExp(`^${facett}`) }).click();
+        await p.waitForTimeout(200);
+        const värden = await p.evaluate(() => [...document.querySelectorAll(".fp-val")].map((e) => e.textContent.replace(/\s+/g, " ").trim()));
+        ok(värden.some((t) => t.indexOf(väntat) !== -1), `filterpanelens ${facett} listar ${väntat}: ${JSON.stringify(värden.slice(0, 6))}`);
+        await p.keyboard.press("Escape");
+        await p.waitForTimeout(150);
+        await p.keyboard.press("Escape");
+        await p.waitForTimeout(150);
+      }
+    }
+    await open.closeAll();
+  }
+
   group("en trasig escape i adressen fäller inte tavlan");
   {
     // decodeURIComponent throws on a malformed escape, and the URL is read before the
