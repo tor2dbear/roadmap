@@ -109,6 +109,15 @@ export async function run() {
       "ett citat som aldrig stängs sväljer inte kommentaren efter sig");
   }
 
+  group("en nyckel som heter som ett ärvt namn är en nyckel");
+  {
+    // `__proto__:` in someone else's puck set the prototype of the parsed object instead
+    // of storing a key, and took nothing visible with it. From tor2dbear/etapp #9.
+    const d = parseFrontmatter("---\n__proto__: x\nstatus: now\n---\n").data;
+    eq(Object.keys(d), ["__proto__", "status"], "__proto__ är en vanlig nyckel bland de andra");
+    eq(d.status, "now", "och resten läses som vanligt");
+  }
+
   group("tavlans skrivare skriver det CLI:t skriver");
   {
     // The board writes through format.js's setField since the port of etapp #6, so these

@@ -299,6 +299,12 @@ measured wrong. The rules that hold across all of them:
 - **One writer per fact:** `liftArchive()`, `sortChain()`, `sortChosen()`, `scrollPort()`,
   `statusRank()`, `setTheme()`, `markStops()`. Two functions in `app.js` that must agree about a
   moving answer is the shape to clean up.
+- **A lookup table has no prototype.** `table({…})` for a lookup written in the source,
+  `dict()` for a map data is poured into; `{}` is not written in `app.js`. Every table is
+  indexed by a string from outside, and a plain object answers for `constructor` —
+  `?sort=constructor` killed the board. `scripts/check-lookups.mjs` holds it, reading
+  `app.js` with acorn: a devDependency, CI-only and never served or exported, so the
+  board stays zero-build. (`scripts/` that the product ships stay Node builtins only.)
 - **Absence is `null`, not the default:** `state.sort` and `state.props` are `null` when nothing
   was chosen, because a default that is also a legal choice cannot mean "no choice".
 - **Before reinterpreting a stored value, ask what the released app wrote** — to

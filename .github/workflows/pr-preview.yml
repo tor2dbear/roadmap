@@ -127,6 +127,13 @@ jobs:
       - name: Dependency graph
         run: python3 scripts/check-dependencies.py
 
+      # Can a lookup table answer for a key nobody put in it? Every table on the board is
+      # indexed by a string from outside, and `?sort=constructor` killed the board. The
+      # tables have no prototype now; this reads app.js with acorn and asks that no empty
+      # object literal is written and no bare literal is indexed by a computed key.
+      - name: Lookup tables
+        run: node scripts/check-lookups.mjs
+
       # Cached on the Playwright version, so a run that changes nothing about the browser
       # restores in a few seconds instead of pulling ~100 MB again.
       - name: Resolve the Playwright version
