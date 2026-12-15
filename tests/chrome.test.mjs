@@ -741,7 +741,29 @@ export async function run({ open }) {
     // fortfarande lever hinner flytta den innan nästa gest börjar — och då *finns* det rum
     // åt höger, så anspråket blir korrekt men kontrollen mäter något annat än den tror.
     // (Det förklarar också ett enstaka fel jag såg utan att kunna återskapa det.)
-    await p.waitForTimeout(700);
+    //
+    // The wait was a fixed 700 ms and did not hold under load: with the whole suite on a
+    // busy machine the fling outlived it and this check failed about one run in three.
+    // So it waits for what it needs — the scroller standing still — rather than for a
+    // time: the same offset ten frames running, before zeroing and after, so a fling
+    // still alive cannot move what was just reset. Bounded, so a scroller that never
+    // settles fails here by name instead of hanging the job.
+    const settle = () => p.evaluate(() => new Promise((done, fail) => {
+      const w = document.getElementById("work");
+      let last = "", same = 0, frames = 0;
+      const look = () => {
+        const now = w.scrollLeft + "," + w.scrollTop;
+        same = now === last ? same + 1 : 0;
+        last = now;
+        if (same >= 10) return done();
+        if (++frames > 600) return fail(new Error("the list never stopped scrolling: " + now));
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    }));
+    await settle();
+    await nolla();
+    await settle();
     await nolla();
     await dra(150, 400, 200, -80);   // vid vänsterkanten, fingret åt höger
     eq(await p.evaluate(() => window.__nekade), 0,
