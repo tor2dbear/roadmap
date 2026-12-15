@@ -63,7 +63,7 @@ each source repo (roadmap/*.md, or a checklist/prose section)
 data/roadmap.json  ·  data/roadmap.js  ·  ROADMAP.md   (generated)
         │
         ▼
-index.html + app.js + styles.css   → the board (Cloudflare Worker)
+index.html + format.js + app.js + styles.css   → the board (Cloudflare Worker)
 ```
 
 ## Local use
@@ -162,7 +162,7 @@ bundle; [`.assetsignore`](.assetsignore) keeps `scripts/`, config and docs out.
 | `scripts/lib/` | `repo.mjs` (backends), `adapters.mjs`, `frontmatter.mjs`. |
 | `CONVENTION.md` | The cross-repo roadmap standard. |
 | `templates/` | Drop-in `roadmap/README.md` + `puck.md` for a project. |
-| `index.html`, `app.js`, `styles.css` | The board UI. |
+| `index.html`, `format.js`, `app.js`, `styles.css` | The board UI. `format.js` is how a puck's frontmatter is spelled, shared with the CLI. |
 | `data/`, `ROADMAP.md` | **Generated** — do not hand-edit. |
 | `wrangler.jsonc`, `.assetsignore` | Cloudflare Worker deploy config. |
 | `roadmap/` | This repo's own roadmap pucks (it's a source too). |

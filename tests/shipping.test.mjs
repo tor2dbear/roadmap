@@ -78,9 +78,34 @@ export async function run() {
     // `SERVED` says what *may* ship, not what must — an instance without `_headers`
     // is not broken, and the product has none. But the board itself has to be there,
     // or the patterns have rotted into names that match nothing.
-    const core = ["index.html", "app.js", "styles.css"];
+    const core = ["index.html", "format.js", "app.js", "styles.css"];
     eq(core.filter((f) => !a.tracked.includes(f) || !served(f)), [],
       "brädans egna filer finns och räknas som serverade");
+  }
+
+  group("allt index.html laddar följer med till varje ställe brädan hamnar på");
+  {
+    // index.html is the list of what the board needs; every copy of the board has its
+    // own list of what to carry, written by hand. format.js was added to the page and
+    // to the product's COPY, and left out of the product's Pages build — so a fork
+    // rendered fine and failed every edit. This reads the page's own script and style
+    // references and asks each hand-written list for them.
+    const html = await readFile(ROOT + "index.html", "utf8");
+    const own = [...html.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"#:]+)"/g)]
+      .map((m) => m[1]).filter((f) => !f.startsWith("data/"));
+    ok(own.includes("format.js") && own.includes("app.js") && own.includes("styles.css"),
+      `läste sidans egna filer: ${JSON.stringify(own)}`);
+    const exporter = await readFile(ROOT + "scripts/export-product.mjs", "utf8");
+    const copy = (exporter.match(/const COPY = \[([\s\S]*?)\];/) || [])[1] || "";
+    const pagesCp = (exporter.match(/\n\s*cp (index\.html[^\n]*?) _site\//) || [])[1] || "";
+    const mirror = await readFile(ROOT + ".github/workflows/sync-product.yml", "utf8");
+    const demoCp = (mirror.match(/\n\s*cp ([^\n]*?) "\$RUNNER_TEMP\/site\/demo\/"/) || [])[1] || "";
+    ok(pagesCp && demoCp, `hittade kopieringsraderna: ${JSON.stringify([pagesCp, demoCp])}`);
+    for (const f of own) {
+      ok(copy.includes(`"${f}"`), `produktens COPY tar med ${f}`);
+      ok(pagesCp.split(/\s+/).includes(f), `produktens Pages-bygge kopierar ${f}`);
+      ok(demoCp.split(/\s+/).includes(f), `demots spegling kopierar ${f}`);
+    }
   }
 
   group("mönstermatcharen följer gitignores två former");

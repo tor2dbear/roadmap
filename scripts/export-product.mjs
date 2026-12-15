@@ -28,6 +28,10 @@ const COPY = [
   "scripts/sources.schema.json",
   "index.html",
   "app.js",
+  // How a puck's frontmatter is spelled. index.html loads it before app.js, and the
+  // CLI and harvester import it through scripts/lib/frontmatter.mjs — a product
+  // without it renders nothing and edits nothing.
+  "format.js",
   "styles.css",
   "fonts",
   "CONVENTION.md",
@@ -57,7 +61,7 @@ const PKG = {
 };
 
 const WRANGLER = `{
-  // Static-assets Worker — no build step: the board (index.html + app.js +
+  // Static-assets Worker — no build step: the board (index.html + format.js + app.js +
   // styles.css + generated data/) is served straight from the repo root, and
   // .assetsignore keeps the engine + config out of the served bundle.
   //
@@ -106,6 +110,7 @@ on:
       - "roadmap/**"
       - "scripts/**"
       - "index.html"
+      - "format.js"
       - "app.js"
       - "styles.css"
       - "fonts/**"
@@ -149,7 +154,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p _site
-          cp index.html app.js styles.css _site/
+          cp index.html format.js app.js styles.css _site/
           [ -d fonts ] && cp -r fonts _site/fonts || true
           [ -f ROADMAP.md ] && cp ROADMAP.md _site/ || true
           cp -r data _site/data
@@ -233,7 +238,7 @@ make a worse Linear. The moat is being **git-native and agent-native**.
 each repo (roadmap/*.md)  ──harvest──▶  data/roadmap.json · ROADMAP.md
                                               │
                                               ▼
-                          index.html + app.js + styles.css  → the board
+                index.html + format.js + app.js + styles.css  → the board
 \`\`\`
 
 ## Deploy your own — only GitHub needed

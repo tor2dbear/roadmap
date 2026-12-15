@@ -66,7 +66,7 @@ mirror run deletes.
 
 `.github/workflows/sync-product.yml` drives both code arrows on a push to `main`
 that touches the tool: an rsync to `etapp` (personal config swapped for generic
-examples), then `app.js` / `styles.css` / `index.html` / `fonts/` copied into
+examples), then `app.js` / `format.js` / `styles.css` / `index.html` / `fonts/` copied into
 `etapp-site/demo/`. It commits and pushes on its own.
 
 **The third arrow runs the other way, and it is the ordinary one.** `etapp-site` is
@@ -167,10 +167,20 @@ sources.json ──▶ scripts/harvest.mjs ──▶ data/roadmap.json + data/ro
                       │                                    │
                       ├─ lib/repo.mjs      (fs | GitHub API backend)
                       ├─ lib/adapters.mjs  (pucks | checklist | prose)
-                      └─ lib/frontmatter.mjs
-                                                           ▼
-                                            index.html + app.js + styles.css (board)
+                      └─ lib/frontmatter.mjs ─┐
+                                                   ├─ format.js (how a value is spelled)
+                                                   │                │
+                                                   ▼                ▼
+                               index.html + format.js + app.js + styles.css (board)
 ```
+
+- **`format.js`** is the one owner of the puck format's spelling rules — quoting, list
+  splitting, comments, which lines a field spans. The board writes pucks and the CLI
+  writes pucks, and when each decided quoting for itself they drifted. It is served and
+  loaded as a classic script (no `export`, one global inside an IIFE), so it works from
+  `file://` too, and Node imports the same file through `lib/frontmatter.mjs`.
+  `scripts/check-format.py` judges it with PyYAML in `pr-preview.yml`: a puck that only
+  round-trips through our own reader is not evidence it is valid to anyone else.
 
 - **`sources.json`** lists the repos, each with an `adapter`:
   - `pucks` — native convention (full fidelity). `path` = the roadmap dir.
