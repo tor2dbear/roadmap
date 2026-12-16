@@ -14,17 +14,19 @@ const trigger = (page, text) => page.locator(".prop-trigger", { hasText: text })
 // then waited thirty seconds for a button on a page that was no longer shown.
 async function addLabel(p, tag) {
   await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
-  const btn = p.locator(".issue-editbtn:visible", { hasText: /^Edit$/ }).first();
-  const handle = await btn.elementHandle();
-  await btn.click();
+  await p.locator(".issue-editbtn:visible", { hasText: /^Edit$/ }).first().click();
   await p.waitForSelector(".token-input", { state: "visible" });
   await p.locator(".token-input").fill(tag);
   await p.keyboard.press("Enter");
-  // The picker is multi-select and writes when it closes. Close it with its own button,
-  // which toggles it — never with Escape: a failed write elsewhere can re-render the puck
-  // and take the picker with it, and an Escape that then reaches the page closes the puck
-  // itself. Checked and clicked in one step inside the page, so nothing can land between.
-  await handle.evaluate((b) => { if (document.querySelector(".pick-find")) b.click(); });
+  // The picker is multi-select and writes when it closes. Closed by a click outside it,
+  // which closes whichever surface is open, inside the page and only while one is. Not
+  // Escape, which reaches the page and closes the puck when a re-render took the picker
+  // first; not its own button, which a re-render replaces between finding and clicking it.
+  await p.evaluate(() => {
+    if (!document.querySelector(".pick-find")) return;
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
   await p.waitForSelector(".token-input", { state: "detached" });
 }
 // Wait until the stub has seen `n` requests to a file, or give up after `ms`.
