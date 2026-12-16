@@ -132,7 +132,7 @@ tagged `product` track this direction.
   total, sources[], items[] }`. Each item: `{ id, repo, repoName, repoColor,
   slug, title, status, priority, tags[], updated, created, target, issue, issueState, order,
   depends[], blockedBy[], blocks[], missingDepends[], parent, parentRef, children[],
-  progress, owner, agent, body, sourcePath, sourceUrl, adapter, native, signals[] }`. `owner` is a GitHub handle (or `null`) — thin collaboration, a
+  progress, owner, agent, body, sourcePath, sourceUrl, adapter, native, signals[], shadowed[]? }`. `owner` is a GitHub handle (or `null`) — thin collaboration, a
   field not an assignee store. `priority` is `urgent`/`high`/`medium`/`low` (or
   `null` = none) — orthogonal to `status` (*when* vs *how much it matters*).
   `target` is `YYYY-MM-DD` (or `null`) — the horizon, a third axis orthogonal to
@@ -159,7 +159,7 @@ tagged `product` track this direction.
   first-commit date, derived from git at harvest (a `created:` frontmatter field
   overrides it); needs full clone history, so the sync clones treeless. `signals[]` are the drift flags (`{ type }`, discrete:
   `stale` / `issue-closed` / `issue-open` / `target-passed` / `parent-missing` /
-  `parent-cycle` / `depends-missing` / `dependency-cycle` / `rollup-open` /
+  `parent-cycle` / `depends-missing` / `dependency-cycle` / `slug-duplicate` / `rollup-open` /
   `rollup-done`) — read these to spot cards whose
   declared status disagrees with reality.
 - `data/roadmap.js` — the same payload as `window.__ROADMAP__`, so `index.html`
@@ -434,8 +434,13 @@ truth, which is the "close thin, via GitHub" rule the write path already follows
 payload and returns none — a repo gone private, a renamed branch, a moved `roadmap/` all
 arrive as a clean zero — gets a `sources[].error`, printed in the digest. `pr-preview.yml`
 fails its gate on that error; `sync.yml` still deploys every source that answered. "The
-previous payload" is the committed `data/roadmap.json`, which here is a frozen snapshot, so
-the check covers the sources in it and not the ones added since.
+previous payload" is the one the board serves now: both workflows set
+`ROADMAP_PREVIOUS_URL` to the deployed `roadmap.json`, and the harvester falls back to the
+committed snapshot only when that cannot be read.
+
+**Two files, one slug.** `foo.md` and `foo/README.md` both spell `foo`. The flat file is the
+puck, the folder is set aside (`shadowed[]` on the item), and the puck carries
+`slug-duplicate` until a person removes one.
 
 **Deployment is `wrangler deploy` from CI** ("Deploying from CI instead" in
 `.shared/rules/cloudflare.md`; config in `wrangler.jsonc`, served at

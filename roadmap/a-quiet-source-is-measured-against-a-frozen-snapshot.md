@@ -1,9 +1,9 @@
 ---
 title: A quiet source is measured against a frozen snapshot
-status: later
+status: done
 tags: [harvest, ci]
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 ## Goal
@@ -22,3 +22,15 @@ Compare against the payload that is actually live instead: fetch the deployed
   URL is one curl; the artifact survives a failed deploy.
 - The same file also decides whether `generatedAt` is kept for an unchanged payload —
   pointing it at the live one would make that work here for the first time.
+
+## Delivered
+
+2026-12-16. Both workflows set `ROADMAP_PREVIOUS_URL` to the deployed `roadmap.json`, and the
+quiet-source check reads that, so the four sources added since August are covered. A fetch
+that fails falls back to the committed file with a warning, and never stops the harvest.
+
+**Answered: the URL, not an artifact.** One request, and it is what visitors actually see.
+
+**Answered the other way: `generatedAt` keeps reading the file.** Pointing it at the live
+payload would have kept the old timestamp on an unchanged harvest, so the board's "data from"
+would stop moving every hour. That changes what the board shows, and nobody asked for it here.

@@ -92,6 +92,10 @@ jobs:
       - name: Harvest (build data/ fresh, not committed)
         env:
           ROADMAP_LOCAL_ROOT: ${{ runner.temp }}/sources
+          # What the board serves now, for "had pucks last time, has none now". The
+          # committed data/ is a snapshot from August; the harvester falls back to it if
+          # this cannot be read.
+          ROADMAP_PREVIOUS_URL: https://roadmap.tor2dbear.com/data/roadmap.json
           # For linked-issue states: a private source's issues need SOURCES_TOKEN,
           # and either token lifts the unauthenticated 60-requests-an-hour limit.
           GITHUB_TOKEN: ${{ secrets.SOURCES_TOKEN || secrets.GITHUB_TOKEN }}
