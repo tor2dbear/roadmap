@@ -222,6 +222,13 @@ export async function run() {
     const via = await harvest([{ slug: "kvar" }], tom, { env: { ROADMAP_PREVIOUS_URL: base + "/data/roadmap.json" } });
     ok(/no pucks/.test((via.sources.find((s) => s.repo === "acme/tyst") || {}).error || ""),
       "en källa som den publicerade tavlan hade puckar från, och som nu är tom, flaggas");
+    // And the flag outlives the deploy that raised it: that deploy served the source at
+    // 0, so without the carried count the next run had nothing to compare against.
+    const flaggad = via.sources.find((s) => s.repo === "acme/tyst");
+    live.sources = [flaggad];
+    const nästa = await harvest([{ slug: "kvar" }], tom, { env: { ROADMAP_PREVIOUS_URL: base + "/data/roadmap.json" } });
+    ok(/no pucks/.test((nästa.sources.find((s) => s.repo === "acme/tyst") || {}).error || ""),
+      `och flaggan står kvar nästa timme, när tavlan redan visar källan som tom: ${JSON.stringify(flaggad)}`);
     const fel = await harvest([{ slug: "kvar" }], tom, { env: { ROADMAP_PREVIOUS_URL: base + "/saknas.json" } });
     ok(fel.kvar && !(fel.sources.find((s) => s.repo === "acme/tyst") || {}).error,
       "och när den inte går att läsa faller skörden tillbaka på filen, utan att stanna");

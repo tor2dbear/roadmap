@@ -436,7 +436,9 @@ arrive as a clean zero — gets a `sources[].error`, printed in the digest. `pr-
 fails its gate on that error; `sync.yml` still deploys every source that answered. "The
 previous payload" is the one the board serves now: both workflows set
 `ROADMAP_PREVIOUS_URL` to the deployed `roadmap.json`, and the harvester falls back to the
-committed snapshot only when that cannot be read.
+committed snapshot only when that cannot be read. A flagged source carries its last known
+count as `sources[].lastSeen`, so the flag survives the deploy that raised it (which serves
+the source at 0) and stays until the source answers again or leaves `sources.json`.
 
 **Two files, one slug.** `foo.md` and `foo/README.md` both spell `foo`. The flat file is the
 puck, the folder is set aside (`shadowed[]` on the item), and the puck carries

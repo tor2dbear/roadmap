@@ -425,8 +425,13 @@ async function main() {
   for (const s of sources) {
     if (s.count > 0 || s.error) continue;
     const before = served && (served.sources || []).find((p) => p.repo === s.repo);
-    if (before && before.count > 0) {
-      s.error = `returned no pucks, but had ${before.count} in the previous payload — ` +
+    // `lastSeen` carries the count across deploys. Against the live payload the flag
+    // would otherwise last one hour: the run that raises it still deploys the board
+    // without the source, so the next run sees a count of 0 and has nothing to compare.
+    const had = before ? Number(before.count) || Number(before.lastSeen) || 0 : 0;
+    if (had > 0) {
+      s.lastSeen = had;
+      s.error = `returned no pucks, but had ${had} before — ` +
         "unreachable, or its roadmap was emptied on purpose";
       console.error(`  ⚠ ${s.repo}: ${s.error}`);
     }
