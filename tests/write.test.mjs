@@ -298,4 +298,62 @@ export async function run({ open }) {
     const skyddad = await fel("Protected branch update failed");
     ok(/Protected branch/.test(skyddad) && !/already exists/.test(skyddad), `en skyddad gren säger det: ${skyddad}`);
   }
+
+  group("en ändring härleder om det skörden härleder");
+  {
+    // A status edit re-derived the parent's rollup and nothing else: the puck it blocked
+    // stayed blocked, and its own flags kept describing the status it had left.
+    const gh = githubStub();
+    const data = (d) => {
+      const nu = d.items.find((i) => i.slug === "a-now");
+      Object.assign(nu, { issue: 5, issueState: "closed", target: "2020-01-01", signals: [{ type: "issue-closed" }, { type: "target-passed" }] });
+      const nästa = d.items.find((i) => i.slug === "a-next");
+      Object.assign(nästa, { depends: ["a-now"], blockedBy: ["alpha/a-now"] });
+      nu.blocks = ["alpha/a-next"];
+      return d;
+    };
+    const p = await open("#alpha/a-now", { token: true, github: gh.handler, data });
+    await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+    await p.locator(".pick-chip:has(.status-pill):visible").first().click();
+    await p.locator(".pick-mi:has(.status-done):visible").first().click();
+    await untilFileRequests(gh, 2);
+    const läge = await p.evaluate(() => {
+      const by = (s) => window.__ROADMAP__.items.find((i) => i.slug === s);
+      return { blockedBy: by("a-next").blockedBy, flaggor: by("a-now").signals.map((g) => g.type) };
+    });
+    eq(läge.blockedBy, [], "en blockerare som blir klar släpper den den blockerade");
+    eq(läge.flaggor, [], "och dess egna issue- och målflaggor går med den gamla statusen");
+    await open.closeAll();
+  }
+
+  group("en borttagen puck lämnar inga pekare efter sig");
+  {
+    // Deleting a parent left its children pointing at it and the total counting it, and a
+    // puck that depended on it read as ready rather than as naming something gone.
+    const gh = githubStub();
+    const data = (d) => {
+      const nästa = d.items.find((i) => i.slug === "a-next");
+      Object.assign(nästa, { depends: ["a-parent"], blockedBy: ["alpha/a-parent"] });
+      d.items.find((i) => i.slug === "a-parent").blocks = ["alpha/a-next"];
+      return d;
+    };
+    const p = await open("#alpha/a-parent", { token: true, github: gh.handler, data });
+    const före = await p.evaluate(() => window.__ROADMAP__.total);
+    p.on("dialog", (dlg) => dlg.accept());
+    await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+    await p.locator("[aria-label='More actions']:visible").first().click();
+    await p.locator(":is(button, [role=menuitem], li):visible", { hasText: /^Delete/ }).last().click();
+    await untilFileRequests(gh, 2);
+    await p.waitForTimeout(300);
+    const läge = await p.evaluate(() => {
+      const by = (s) => window.__ROADMAP__.items.find((i) => i.slug === s);
+      const barn = by("b-member");
+      return { total: window.__ROADMAP__.total, parentRef: barn.parentRef, barnflaggor: barn.signals.map((g) => g.type),
+        saknas: by("a-next").missingDepends, blockedBy: by("a-next").blockedBy };
+    });
+    eq(läge.total, före - 1, "totalen räknar inte den borttagna");
+    eq([läge.parentRef, läge.barnflaggor], [null, ["parent-missing"]], "barnet pekar inte på den och säger att föräldern saknas");
+    eq([läge.saknas, läge.blockedBy], [["a-parent"], ["a-parent"]], "den som berodde på den väntar på något som inte finns");
+    await open.closeAll();
+  }
 }

@@ -373,6 +373,15 @@ same `signals`, so there's one source of truth for the flag decision.
 Flagged cards get a ⚠ badge + note; a "⚠ Needs attention" filter shows only them
 (including flagged `done` items).
 
+Between an edit on the board and the next harvest, the board derives the same answers
+itself. After every optimistic edit and every rollback, `rederive()` recomputes `blockedBy`,
+`blocks` and `missingDepends` (`recomputeDeps`), the parent's rollup, and every flag that
+depends only on the puck's own fields (`syncOwnSignals`: stale, issue drift,
+target-passed). Without that, a blocker marked done left the pucks it blocked looking blocked
+for up to an hour. The flags that need the whole graph (`parent-cycle`, `dependency-cycle`,
+`slug-duplicate`) stay the harvester's. The rules are stated twice, in `computeSignals` and
+in `syncOwnSignals`, so a change to one is a change to both.
+
 ## Sync & deploy
 
 `.github/workflows/sync.yml` runs hourly + on manual dispatch + when the

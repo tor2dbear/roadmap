@@ -10249,6 +10249,11 @@
     // of the query the board rendered — render first and you drew an empty board for a
     // scope about to be removed. Nothing prunes anything now, so the order is only
     // habit; it is kept because the counts should not lag the board by a frame either.
+    for (var j = 0; j < arguments.length; j++) {
+      var ed = typeof arguments[j] === "string" ? itemById(arguments[j]) : arguments[j];
+      if (ed) syncOwnSignals(ed);
+    }
+    recomputeDeps();
     refreshNav();
     renderBoard();
     for (var i = 0; i < arguments.length; i++) {
@@ -10360,7 +10365,7 @@
     if (priority === (item.priority || null) || !ghToken()) return;
     var edit = beginEdit(item, "priority", item.priority), place = rowPlace(item);
     item.priority = priority; item.updated = today();
-    renderBoard(); reopenIfOpen(item);
+    rederive(item); renderBoard(); reopenIfOpen(item);
     if (place) place();
     toast("Saving…");
     commitPriority(item, priority)
@@ -10369,7 +10374,7 @@
         var back = rowPlace(item), was = editFailed(edit);
         if (was) { item.priority = was.value; item.updated = was.updated; }
         noteWriteError(item, err);
-        renderBoard(); reopenIfOpen(item);
+        rederive(item); renderBoard(); reopenIfOpen(item);
         if (back) back();
         toast("✗ " + err.message, true);
       });
@@ -10386,7 +10391,7 @@
     if (agent === (item.agent || null) || !ghToken()) return;
     var edit = beginEdit(item, "agent", item.agent), place = rowPlace(item);
     item.agent = agent; item.updated = today();
-    renderBoard(); buildAgentChips(); reopenIfOpen(item);
+    rederive(item); renderBoard(); buildAgentChips(); reopenIfOpen(item);
     if (place) place();
     toast("Saving…");
     commitAgent(item, agent)
@@ -10395,7 +10400,7 @@
         var back = rowPlace(item), was = editFailed(edit);
         noteWriteError(item, err);
         if (was) { item.agent = was.value; item.updated = was.updated; }
-        renderBoard(); buildAgentChips(); reopenIfOpen(item);
+        rederive(item); renderBoard(); buildAgentChips(); reopenIfOpen(item);
         if (back) back();
         toast("✗ " + err.message, true);
       });
@@ -10427,7 +10432,7 @@
     if (!ghToken() || tags.join(",") === (item.tags || []).join(",")) return;
     var prev = item.tags || [], edit = beginEdit(item, "tags", prev);
     item.tags = tags; item.updated = today();
-    renderBoard(); reopenIfOpen(item);
+    rederive(item); renderBoard(); reopenIfOpen(item);
     toast("Saving…");
     commitTags(item, tags, prev)
       .then(function (written) {
@@ -10444,7 +10449,7 @@
         var was = editFailed(edit);
         if (was) { item.tags = was.value; item.updated = was.updated; }
         noteWriteError(item, err);
-        renderBoard(); reopenIfOpen(item);
+        rederive(item); renderBoard(); reopenIfOpen(item);
         toast("✗ " + err.message, true);
       });
   }
@@ -10459,7 +10464,7 @@
     if (date === (item.target || null) || !ghToken()) return;
     var edit = beginEdit(item, "target", item.target), place = rowPlace(item);
     item.target = date; item.updated = today();
-    renderBoard(); reopenIfOpen(item);
+    rederive(item); renderBoard(); reopenIfOpen(item);
     if (place) place();
     toast("Saving…");
     commitTarget(item, date)
@@ -10468,7 +10473,7 @@
         var back = rowPlace(item), was = editFailed(edit);
         if (was) { item.target = was.value; item.updated = was.updated; }
         noteWriteError(item, err);
-        renderBoard(); reopenIfOpen(item);
+        rederive(item); renderBoard(); reopenIfOpen(item);
         if (back) back();
         toast("✗ " + err.message, true);
       });
@@ -10681,6 +10686,39 @@
   // `relink`/`recountParent` already make for `children`/`progress`: an optimistic
   // edit has to derive what the harvester derives, or the board contradicts itself
   // between an edit and the next sync.
+  // Everything the harvester derives from a puck's own fields, derived again after an
+  // optimistic edit, so the board does not contradict itself until the next harvest: a
+  // blocker marked done left its dependants blocked, a target moved into the future kept
+  // `target-passed`, an unlinked issue kept `issue-closed`, a cleared parent kept
+  // `parent-missing`. The harvester stays the authority on the flags that need the whole
+  // graph (`parent-cycle` while a parent is still named, `dependency-cycle`,
+  // `slug-duplicate`); the rules here are `computeSignals`' in harvest.mjs, stated twice
+  // like the rollup's — change one, change the other (`tests/write.test.mjs` drives them).
+  function rederive(item) {
+    syncOwnSignals(item);
+    recountParent(item && item.parentRef);
+    recomputeDeps();
+  }
+  var STALE_DAYS = table({ now: 21, next: 60 });
+  var OWN_FLAGS = table({ stale: 1, "issue-closed": 1, "issue-open": 1, "target-passed": 1 });
+  function syncOwnSignals(item) {
+    if (!item) return;
+    var out = (item.signals || []).filter(function (g) {
+      if (OWN_FLAGS[g.type]) return false;
+      // No parent named, so nothing can be missing or looping.
+      return !(item.parent == null && (g.type === "parent-missing" || g.type === "parent-cycle"));
+    });
+    var ds = daysSince(item.updated);
+    if (STALE_DAYS[item.status] && ds != null && ds > STALE_DAYS[item.status]) out.push({ type: "stale" });
+    if (item.issueState === "closed" && !TERMINAL[item.status]) out.push({ type: "issue-closed" });
+    if (item.issueState === "open" && item.status === "done") out.push({ type: "issue-open" });
+    if (item.target && !TERMINAL[item.status]) {
+      var dt = daysSince(item.target);
+      if (dt != null && dt > 0) out.push({ type: "target-passed" });
+    }
+    item.signals = out;
+    syncRollupSignals(item);
+  }
   function syncRollupSignals(item) {
     if (!item) return;
     var out = (item.signals || []).filter(function (s) { return s.type.indexOf("rollup-") !== 0; });
@@ -10791,7 +10829,7 @@
     item.depends = refs;
     item.updated = today();
     recomputeDeps();
-    renderBoard(); reopenIfOpen(item);
+    rederive(item); renderBoard(); reopenIfOpen(item);
     toast("Saving…");
     commitDepends(item, refs, message, prev)
       .then(function (written) {
@@ -10806,7 +10844,7 @@
         if (was) { item.depends = was.value; item.updated = was.updated; }
         recomputeDeps();
         noteWriteError(item, err);
-        renderBoard(); reopenIfOpen(item);
+        rederive(item); renderBoard(); reopenIfOpen(item);
         toast("✗ " + err.message, true);
       });
   }
@@ -11101,7 +11139,7 @@
     item.issue = number;
     if (number == null) item.issueState = null; // unknown until reharvest
     item.updated = today();
-    renderBoard(); reopenIfOpen(item);
+    rederive(item); renderBoard(); reopenIfOpen(item);
     toast("Saving…");
     commitIssue(item, number)
       .then(function () { editWritten(edit, { issue: number, state: item.issueState }); toast(number ? "✓ Linked issue #" + number + " — live in ~1 min" : "✓ Unlinked — live in ~1 min"); })
@@ -11109,7 +11147,7 @@
         var was = editFailed(edit);
         if (was) { item.issue = was.value.issue; item.issueState = was.value.state; item.updated = was.updated; }
         noteWriteError(item, err);
-        renderBoard(); reopenIfOpen(item);
+        rederive(item); renderBoard(); reopenIfOpen(item);
         toast("✗ " + err.message, true);
       });
   }
@@ -11177,8 +11215,18 @@
         // inte längre är öppna — ända till nästa skörd.
         var parent = item.parentRef;
         relink(item, null, null);
+        // Its children still name it in their own files, so what the harvester will say
+        // is that their parent is missing — and until then they must not point at a puck
+        // that is gone. Pucks that depended on it turn into a missing reference the same
+        // way, which recomputeDeps (in afterEdit) derives from their `depends:`.
+        childItems(item).forEach(function (kid) {
+          kid.parentRef = null;
+          if (!(kid.signals || []).some(function (g) { return g.type === "parent-missing"; })) {
+            kid.signals = (kid.signals || []).concat([{ type: "parent-missing" }]);
+          }
+        });
         var i = DATA.items.indexOf(item);
-        if (i >= 0) DATA.items.splice(i, 1);
+        if (i >= 0) { DATA.items.splice(i, 1); DATA.total -= 1; }
         if (parent) { recountParent(parent); syncRollupSignals(itemById(parent)); }
         closeModal();
         afterEdit(parent);

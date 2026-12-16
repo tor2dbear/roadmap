@@ -357,6 +357,9 @@ export async function run({ open }) {
     const dangling = (d) => {
       const a = d.items.find((i) => i.slug === "a-now");
       a.parent = "foo"; a.parentRef = null;
+      // Fresh, so the only flag the harvester would give it is the one under test: an
+      // edit now re-derives `stale` from `updated` the way the harvester does.
+      a.updated = new Date().toISOString().slice(0, 10);
       a.signals = [{ type: "parent-missing" }];
       return d;
     };
