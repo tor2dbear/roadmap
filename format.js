@@ -347,7 +347,12 @@
     if (!range) return null;
     const at = fieldSpan(lines, range[0], range[1], key);
     if (!at) return [];
-    if (at.value !== "") return parseList(at.value);
+    // `[a, b]` is a list; a bare `a, b` is one value, which is how the harvester reads it
+    // (one label "a, b"). Splitting it here made the board remove a label that the file
+    // did not hold under that spelling, and report it saved.
+    if (at.value !== "") {
+      return /^\[.*\]$/.test(at.value) ? parseList(at.value) : [stripQuotes(at.value)].filter((v) => v !== "");
+    }
     return lines.slice(at.index + 1, at.index + at.count)
       .filter((l) => /^\s*-\s+/.test(l))
       .map((l) => stripQuotes(stripComment(l.replace(/^\s*-\s+/, ""))))

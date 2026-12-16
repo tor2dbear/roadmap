@@ -94,4 +94,64 @@ export async function run({ open }) {
     eq(filer.map((l) => l.split(" ")[0]), ["GET", "PUT", "GET", "PUT"], "den andra läser först när den första har skrivit");
     await open.closeAll();
   }
+
+  group("två ändringar som båda misslyckas lämnar det som står i filen");
+  {
+    // Each rollback restored the value its own edit began from, so the second failure
+    // restored the first edit's value — which never reached the file either.
+    const gh = githubStub({ failWrites: true, delay: 500 });
+    const p = await open("#alpha/a-now", { token: true, github: gh.handler });
+    await addLabel(p, "ett");
+    await untilFileRequests(gh, 1);
+    await addLabel(p, "två");
+    await untilFileRequests(gh, 4);
+    await p.waitForTimeout(700);
+    eq(await p.evaluate(() => window.__ROADMAP__.items.find((i) => i.slug === "a-now").tags), ["ui"],
+      "etiketterna är filens, inte den första misslyckade ändringens");
+    await open.closeAll();
+  }
+
+  group("en sparad etikett river inte en brödtext man skriver i");
+  {
+    // A label save that comes back with a longer list (the file had more) re-rendered
+    // the open puck, and the body editor with the text in it went with it.
+    const gh = githubStub({ extra: "tags: [ui, api]\n", delay: 600 });
+    const p = await open("#alpha/a-now", { token: true, github: gh.handler });
+    await addLabel(p, "ny");
+    await p.locator(".body-edit").click();
+    await p.waitForSelector(".body-editor");
+    await p.locator(".body-editor").fill("Halvskriven text");
+    await untilFileRequests(gh, 2);
+    await p.waitForTimeout(500);
+    eq(await p.locator(".body-editor").count(), 1, "editorn står kvar");
+    eq(await p.locator(".body-editor").inputValue(), "Halvskriven text", "med texten i");
+    await open.closeAll();
+  }
+
+  group("en text som inte kunde sparas vet vad den skrevs mot");
+  {
+    // After a refused save the board shows the file's new text, and the editor brings
+    // the user's text back with a note: saving now replaces the new text, on purpose.
+    // Before, the restored text was checked against whatever the board held, which could
+    // be the agent's newer body, so the replacement went through without a word.
+    const gh = githubStub({ body: "Agentens nya research." });
+    const p = await open("#alpha/a-now", { token: true, github: gh.handler });
+    await p.locator(".body-edit").click();
+    await p.waitForSelector(".body-editor");
+    await p.locator(".body-editor").fill("Min text.");
+    await p.locator(".body-edit-actions .primary").click();
+    await untilFileRequests(gh, 1);
+    await p.waitForTimeout(400);
+    eq(gh.writes.length, 0, "den första sparningen vägras");
+    ok(/Agentens nya research/.test(await p.locator(".detail-content").innerText()), "och tavlan visar nu filens text");
+    await p.locator(".body-edit").click();
+    await p.waitForSelector(".body-editor");
+    eq(await p.locator(".body-editor").inputValue(), "Min text.", "användarens text är tillbaka");
+    ok(/changed since you wrote it/.test(await p.locator(".body-edit-note").innerText()), "med en rad som säger vad Spara gör nu");
+    await p.locator(".body-edit-actions .primary").click();
+    await untilFileRequests(gh, 3);
+    await p.waitForTimeout(300);
+    eq(gh.writes.length, 1, "och sparar man ändå, med det framför sig, går det igenom");
+    await open.closeAll();
+  }
 }

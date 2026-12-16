@@ -9920,8 +9920,10 @@
       writableRepos = new Set(rs.filter(Boolean));
       // Reflect real permissions: cards' draggability + the detail's edit controls.
       renderBoard();
+      // Through the same door as every other refresh, so an answer that lands while the
+      // body editor is open waits for it instead of rebuilding the page under the text.
       var open = itemFromHash();
-      if (open && document.body.classList.contains("viewing-puck")) openDetail(open);
+      if (open && document.body.classList.contains("viewing-puck")) reopenIfOpen(open);
     });
   }
 
@@ -9993,6 +9995,32 @@
         });
       })
       .then(function (r) { assertWrite(r, item); });
+  }
+
+  // Optimistic edits, tracked per puck and field. Rolling back to the value an edit
+  // captured when it began was wrong once edits overlap: two quick edits that both fail
+  // rolled back to the first edit's value, which never reached the file either, and an
+  // A→B→A sequence fooled a check on the value. So each edit takes a generation number,
+  // only the newest edit of a field may roll it back, and it rolls back to the last value
+  // that was actually *written* — the harvest's, until a write succeeds.
+  var editGen = dict(), editConfirmed = dict();
+  function beginEdit(item, field, current) {
+    var key = item.id + "\u0000" + field;
+    if (!(key in editConfirmed)) editConfirmed[key] = { value: current, updated: item.updated };
+    editGen[key] = (editGen[key] || 0) + 1;
+    return { key: key, gen: editGen[key] };
+  }
+  // After a write lands with something the board did not show (a list the file had grown
+  // since the harvest): redraw the board, and the open puck only if nobody is typing in it.
+  function refreshQuietly(item) {
+    renderBoard();
+    reopenIfOpen(item);
+  }
+  function editWritten(t, value) { editConfirmed[t.key] = { value: value, updated: today() }; }
+  // The value to restore, or `undefined` when a newer edit of the same field owns it.
+  function editFailed(t) {
+    if (editGen[t.key] !== t.gen) return undefined;
+    return editConfirmed[t.key];
   }
 
   // A list edit as a change, applied to the list the file holds now: what the user added
@@ -10105,10 +10133,12 @@
     if (!ghToken()) return;
     var fields = table({ order: order });
     var label = "reordered";
-    var prevOrder = item.order, prevU = item.updated, prevKey = null, keyField = null;
-    if (alsoKey && group && group.field) {
-      keyField = group.field;
-      prevKey = item[keyField];
+    var keyField = alsoKey && group && group.field ? group.field : null;
+    // Two fields, tracked as two: a drop between status columns is also a status edit,
+    // and owes the status picker's rule about which edit may roll it back.
+    var edit = beginEdit(item, "order", item.order);
+    var keyEdit = keyField ? beginEdit(item, keyField, item[keyField]) : null;
+    if (keyField) {
       // A group key isn't always the stored value (a month bucket is a date), so
       // the group converts it.
       // NB: not `valueOf` — that name is inherited from Object.prototype, so every
@@ -10126,12 +10156,15 @@
     afterOrderEdit(item, keyField);
     toast("Saving…");
     commitFields(item, fields, "roadmap: " + item.slug + " " + label)
-      .then(function () { toast("✓ Moved — live in ~1 min"); })
+      .then(function () {
+        editWritten(edit, order);
+        if (keyEdit) editWritten(keyEdit, fields[keyField]);
+        toast("✓ Moved — live in ~1 min");
+      })
       .catch(function (err) {
-        // Only what this write set, and only while it still holds this write's value: a
-        // later edit to the same puck may already have moved it on (see `writePuck`).
-        if (item.order === order) { item.order = prevOrder; item.updated = prevU; }
-        if (keyField && item[keyField] === fields[keyField]) item[keyField] = prevKey;
+        var was = editFailed(edit), wasKey = keyEdit && editFailed(keyEdit);
+        if (was) { item.order = was.value; item.updated = was.updated; }
+        if (wasKey) item[keyField] = wasKey.value;
         noteWriteError(item, err);
         afterOrderEdit(item, keyField);
         toast("✗ " + err.message, true);
@@ -10187,21 +10220,25 @@
       if (it) reopenIfOpen(it);
     }
   }
+  // A body editor holds text the page does not: rebuilding the puck under it threw the
+  // text away. So while one is open a refresh waits, as it does for an open surface, and
+  // runs when the editor closes.
+  function editingBody() { return !!document.querySelector(".body-editor"); }
   function reopenIfOpen(item) {
     if (!isOpenPuck(item)) return;
-    if (openSurfaces.length) { pendingRefresh = item; return; }
+    if (openSurfaces.length || editingBody()) { pendingRefresh = item; return; }
     pendingRefresh = null;
     openModal(item);
   }
   function flushRefresh() {
-    if (!pendingRefresh || openSurfaces.length) return;
+    if (!pendingRefresh || openSurfaces.length || editingBody()) return;
     var it = pendingRefresh;
     pendingRefresh = null;
     if (isOpenPuck(it)) openModal(it);
   }
   function changeStatus(item, status) {
     if (status === item.status || !ghToken()) return;
-    var prevS = item.status, prevU = item.updated;
+    var edit = beginEdit(item, "status", item.status);
     item.status = status; item.updated = today();
     recountParent(item.parentRef); // the parent's rollup follows its pucks
     syncRollupSignals(item);      // …and its own flag follows its status
@@ -10211,9 +10248,10 @@
     afterEdit(item);
     toast("Saving…");
     commitStatus(item, status)
-      .then(function () { toast("✓ Saved — live in ~1 min"); })
+      .then(function () { editWritten(edit, status); toast("✓ Saved — live in ~1 min"); })
       .catch(function (err) {
-        if (item.status === status) { item.status = prevS; item.updated = prevU; }
+        var back = editFailed(edit);
+        if (back) { item.status = back.value; item.updated = back.updated; }
         recountParent(item.parentRef);
         syncRollupSignals(item);
         noteWriteError(item, err);
@@ -10283,16 +10321,16 @@
   }
   function changePriority(item, priority) {
     if (priority === (item.priority || null) || !ghToken()) return;
-    var prevP = item.priority, prevU = item.updated, place = rowPlace(item);
+    var edit = beginEdit(item, "priority", item.priority), place = rowPlace(item);
     item.priority = priority; item.updated = today();
     renderBoard(); reopenIfOpen(item);
     if (place) place();
     toast("Saving…");
     commitPriority(item, priority)
-      .then(function () { toast("✓ Saved — live in ~1 min"); })
+      .then(function () { editWritten(edit, priority); toast("✓ Saved — live in ~1 min"); })
       .catch(function (err) {
-        var back = rowPlace(item);
-        if (item.priority === priority) { item.priority = prevP; item.updated = prevU; }
+        var back = rowPlace(item), was = editFailed(edit);
+        if (was) { item.priority = was.value; item.updated = was.updated; }
         noteWriteError(item, err);
         renderBoard(); reopenIfOpen(item);
         if (back) back();
@@ -10309,17 +10347,17 @@
   }
   function changeAgent(item, agent) {
     if (agent === (item.agent || null) || !ghToken()) return;
-    var prevA = item.agent, prevU = item.updated, place = rowPlace(item);
+    var edit = beginEdit(item, "agent", item.agent), place = rowPlace(item);
     item.agent = agent; item.updated = today();
     renderBoard(); buildAgentChips(); reopenIfOpen(item);
     if (place) place();
     toast("Saving…");
     commitAgent(item, agent)
-      .then(function () { toast(agent ? "✓ Routed to " + agent + " — live in ~1 min" : "✓ Unassigned — live in ~1 min"); })
+      .then(function () { editWritten(edit, agent); toast(agent ? "✓ Routed to " + agent + " — live in ~1 min" : "✓ Unassigned — live in ~1 min"); })
       .catch(function (err) {
-        var back = rowPlace(item);
+        var back = rowPlace(item), was = editFailed(edit);
         noteWriteError(item, err);
-        if (item.agent === agent) { item.agent = prevA; item.updated = prevU; }
+        if (was) { item.agent = was.value; item.updated = was.updated; }
         renderBoard(); buildAgentChips(); reopenIfOpen(item);
         if (back) back();
         toast("✗ " + err.message, true);
@@ -10350,19 +10388,24 @@
   }
   function changeTags(item, tags) {
     if (!ghToken() || tags.join(",") === (item.tags || []).join(",")) return;
-    var prev = item.tags, prevU = item.updated;
+    var prev = item.tags || [], edit = beginEdit(item, "tags", prev);
     item.tags = tags; item.updated = today();
     renderBoard(); reopenIfOpen(item);
     toast("Saving…");
-    commitTags(item, tags, prev || [])
+    commitTags(item, tags, prev)
       .then(function (written) {
+        editWritten(edit, written);
         // What the file now holds — the user's change applied to the file's own list,
-        // which can carry labels committed since the board loaded.
-        if (item.tags === tags) { item.tags = written; renderBoard(); reopenIfOpen(item); }
+        // which can carry labels committed since the board loaded. Shown only when it
+        // differs, and quietly: a re-render here tore out a body edit in progress.
+        if (editGen[edit.key] === edit.gen && written.join("\u0000") !== tags.join("\u0000")) {
+          item.tags = written; refreshQuietly(item);
+        }
         toast("✓ Labels saved — live in ~1 min");
       })
       .catch(function (err) {
-        if (item.tags === tags) { item.tags = prev; item.updated = prevU; }
+        var was = editFailed(edit);
+        if (was) { item.tags = was.value; item.updated = was.updated; }
         noteWriteError(item, err);
         renderBoard(); reopenIfOpen(item);
         toast("✗ " + err.message, true);
@@ -10377,16 +10420,16 @@
   function changeTarget(item, date) {
     date = date || null;
     if (date === (item.target || null) || !ghToken()) return;
-    var prevT = item.target, prevU = item.updated, place = rowPlace(item);
+    var edit = beginEdit(item, "target", item.target), place = rowPlace(item);
     item.target = date; item.updated = today();
     renderBoard(); reopenIfOpen(item);
     if (place) place();
     toast("Saving…");
     commitTarget(item, date)
-      .then(function () { toast(date ? "✓ Target " + date + " — live in ~1 min" : "✓ Target cleared — live in ~1 min"); })
+      .then(function () { editWritten(edit, date); toast(date ? "✓ Target " + date + " — live in ~1 min" : "✓ Target cleared — live in ~1 min"); })
       .catch(function (err) {
-        var back = rowPlace(item);
-        if (item.target === date) { item.target = prevT; item.updated = prevU; }
+        var back = rowPlace(item), was = editFailed(edit);
+        if (was) { item.target = was.value; item.updated = was.updated; }
         noteWriteError(item, err);
         renderBoard(); reopenIfOpen(item);
         if (back) back();
@@ -10707,19 +10750,23 @@
   // `refs` is the whole new list — one field, one commit, like every other write.
   function changeDepends(item, refs, message) {
     if (!ghToken()) return;
-    var prev = item.depends, prevU = item.updated;
+    var prev = item.depends || [], edit = beginEdit(item, "depends", prev);
     item.depends = refs;
     item.updated = today();
     recomputeDeps();
     renderBoard(); reopenIfOpen(item);
     toast("Saving…");
-    commitDepends(item, refs, message, prev || [])
+    commitDepends(item, refs, message, prev)
       .then(function (written) {
-        if (item.depends === refs) { item.depends = written; recomputeDeps(); renderBoard(); reopenIfOpen(item); }
+        editWritten(edit, written);
+        if (editGen[edit.key] === edit.gen && written.join("\u0000") !== refs.join("\u0000")) {
+          item.depends = written; recomputeDeps(); refreshQuietly(item);
+        }
         toast("✓ Saved — live in ~1 min");
       })
       .catch(function (err) {
-        if (item.depends === refs) { item.depends = prev; item.updated = prevU; }
+        var was = editFailed(edit);
+        if (was) { item.depends = was.value; item.updated = was.updated; }
         recomputeDeps();
         noteWriteError(item, err);
         renderBoard(); reopenIfOpen(item);
@@ -10849,6 +10896,7 @@
     // it knows exactly which flag stood there, so it puts that one back. (`filter` builds
     // a new array, so holding the old reference is holding the old value.)
     var prevSignals = item.signals;
+    var edit = beginEdit(item, "parent", { ref: prevRef, raw: prevRaw, signals: prevSignals });
     relink(item, parentId, raw);
     item.updated = today();
     // Both ends changed, and the parent is as likely to be the page you're on: adding
@@ -10857,12 +10905,16 @@
     afterEdit(item, prevRef, parentId);
     toast("Saving…");
     commitParent(item, raw)
-      .then(function () { toast(raw ? "✓ Part of " + target.title + " — live in ~1 min" : "✓ Out of its parent — live in ~1 min"); })
+      .then(function () {
+        editWritten(edit, { ref: parentId, raw: raw, signals: item.signals });
+        toast(raw ? "✓ Part of " + target.title + " — live in ~1 min" : "✓ Out of its parent — live in ~1 min");
+      })
       .catch(function (err) {
-        if (item.parent === raw) {
-          relink(item, prevRef, prevRaw);
-          item.signals = prevSignals;
-          item.updated = prevU;
+        var was = editFailed(edit);
+        if (was) {
+          relink(item, was.value.ref, was.value.raw);
+          item.signals = was.value.signals;
+          item.updated = was.updated;
         }
         noteWriteError(item, err);
         afterEdit(item, prevRef, parentId);
@@ -11001,16 +11053,17 @@
   function changeIssue(item, number) {
     number = number || null;
     if (number === (item.issue || null) || !ghToken()) return;
-    var prevI = item.issue, prevState = item.issueState, prevU = item.updated;
+    var edit = beginEdit(item, "issue", { issue: item.issue, state: item.issueState });
     item.issue = number;
     if (number == null) item.issueState = null; // unknown until reharvest
     item.updated = today();
     renderBoard(); reopenIfOpen(item);
     toast("Saving…");
     commitIssue(item, number)
-      .then(function () { toast(number ? "✓ Linked issue #" + number + " — live in ~1 min" : "✓ Unlinked — live in ~1 min"); })
+      .then(function () { editWritten(edit, { issue: number, state: item.issueState }); toast(number ? "✓ Linked issue #" + number + " — live in ~1 min" : "✓ Unlinked — live in ~1 min"); })
       .catch(function (err) {
-        if (item.issue === number) { item.issue = prevI; item.issueState = prevState; item.updated = prevU; }
+        var was = editFailed(edit);
+        if (was) { item.issue = was.value.issue; item.issueState = was.value.state; item.updated = was.updated; }
         noteWriteError(item, err);
         renderBoard(); reopenIfOpen(item);
         toast("✗ " + err.message, true);
@@ -11100,8 +11153,9 @@
     return writePuck(item, "roadmap: " + item.slug + " edit body", function (text) {
       var now = fmt().readBody(text);
       if (now != null && startedFrom != null && now.trim() !== String(startedFrom).trim()) {
-        var e = new Error("The text changed in " + item.repoName + " since the board loaded it — nothing was saved. Your edit is kept: reload, then reopen the editor.");
+        var e = new Error("The text changed in " + item.repoName + " since the board loaded it — nothing was saved. The new text is shown now, and yours is kept in the editor.");
         e.status = 409;
+        e.fileBody = now; // what the file says, so the board can show it instead of the harvest's
         throw e;
       }
       // The owner's function, called directly: the one-line wrapper that used to sit
@@ -11113,9 +11167,17 @@
   }
 
   // A body edit that failed to save, kept per tab until it is saved or cancelled.
+  // It keeps the body it was written against (`base`) as well as the text: reopened later,
+  // the editor checks a save against the file as the board now knows it, and the base is
+  // what says whether that has moved under the user's text since.
   function unsavedKey(item) { return "roadmap-unsaved-body:" + item.id; }
-  function keepUnsaved(item, text) { try { sessionStorage.setItem(unsavedKey(item), text); } catch (e) {} }
-  function readUnsaved(item) { try { return sessionStorage.getItem(unsavedKey(item)); } catch (e) { return null; } }
+  function keepUnsaved(item, text, base) {
+    try { sessionStorage.setItem(unsavedKey(item), JSON.stringify({ text: text, base: base })); } catch (e) {}
+  }
+  function readUnsaved(item) {
+    try { var v = JSON.parse(sessionStorage.getItem(unsavedKey(item)) || "null"); return v && typeof v.text === "string" ? v : null; }
+    catch (e) { return null; }
+  }
   function forgetUnsaved(item) { try { sessionStorage.removeItem(unsavedKey(item)); } catch (e) {} }
 
   // Swap the rendered body for a textarea; Save commits, Cancel restores.
@@ -11141,13 +11203,20 @@
     // body, never the text restored below, which is the user's and not the file's.
     var startedFrom = item.body || "";
     var unsaved = readUnsaved(item);
-    ta.value = unsaved != null ? unsaved : startedFrom;
-    if (unsaved != null) toast("Your unsaved text from the last attempt is back in the editor.");
+    ta.value = unsaved ? unsaved.text : startedFrom;
+    // Restored text written against a body that has since changed: saving it replaces the
+    // newer text, so that is said where the Save button is, not in a toast that goes away.
+    var moved = unsaved && String(unsaved.base || "").trim() !== startedFrom.trim();
     var actions = el("div", "body-edit-actions");
     var save = el("button", "tbtn primary", "Save");
     var cancel = el("button", "tbtn", "Cancel");
     save.type = "button"; cancel.type = "button";
     actions.appendChild(save); actions.appendChild(cancel);
+    if (unsaved) {
+      actions.insertBefore(el("span", "body-edit-note", moved
+        ? "Your unsaved text is back. The puck’s text changed since you wrote it — Save replaces the new text; Cancel keeps it."
+        : "Your unsaved text from the last attempt is back."), actions.firstChild);
+    }
     bodyEl.innerHTML = ""; bodyEl.appendChild(ta); bodyEl.appendChild(actions);
     // Auto-grow so the whole body is visible without an inner scrollbar (nicer on mobile).
     function autoGrow() { ta.style.height = "auto"; ta.style.height = Math.max(200, ta.scrollHeight + 2) + "px"; }
@@ -11196,21 +11265,29 @@
       if (vv) vv.removeEventListener("resize", onKeyboard);
       bodyEl.innerHTML = renderMd(md || "(no details)");
       editBtn.style.display = "";
+      flushRefresh(); // anything that waited for the editor to close
     }
     cancel.addEventListener("click", function () { forgetUnsaved(item); restore(item.body); });
     save.addEventListener("click", function () {
-      var newBody = ta.value, prev = item.body, prevU = item.updated;
+      var newBody = ta.value, edit = beginEdit(item, "body", item.body);
       item.body = newBody; item.updated = today();
       restore(newBody);
       toast("Saving…");
       commitBody(item, newBody, startedFrom)
-        .then(function () { forgetUnsaved(item); toast("✓ Saved — live in ~1 min"); })
+        .then(function () { editWritten(edit, newBody); forgetUnsaved(item); toast("✓ Saved — live in ~1 min"); })
         .catch(function (err) {
           // Kept for the next time the editor opens on this puck, in this tab. A failed
           // save used to throw the text away and pull the reader back to the puck from
           // wherever they had gone; now it does neither.
-          keepUnsaved(item, newBody);
-          if (item.body === newBody) { item.body = prev; item.updated = prevU; }
+          keepUnsaved(item, newBody, startedFrom);
+          var was = editFailed(edit);
+          if (was) {
+            // A conflict brings the file's text with it: that is what the puck says now,
+            // and it is also what the next save must be checked against.
+            item.body = err.fileBody != null ? err.fileBody : was.value;
+            item.updated = was.updated;
+            if (err.fileBody != null) editWritten(edit, err.fileBody);
+          }
           noteWriteError(item, err);
           reopenIfOpen(item);
           toast("✗ " + err.message, true);
