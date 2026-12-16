@@ -9878,24 +9878,30 @@
   function b64encode(s) { return btoa(unescape(encodeURIComponent(s))); }
   function b64decode(b) { return decodeURIComponent(escape(atob(String(b).replace(/\s/g, "")))); }
   function today() { return new Date().toISOString().slice(0, 10); }
-  // The branch a puck lives on. The source's own, from the payload, when there is one;
-  // otherwise read off `sourceUrl`, whose path is `…/blob/<branch>/<sourcePath>`. It took
-  // the first path segment after `blob/`, so a branch like `release/v2` became `release`:
-  // a 404 at best, a write to the wrong branch if one of that name existed.
+  // The branch a puck lives on, read off its own `sourceUrl`, whose path is
+  // `…/blob/<branch>/<sourcePath>`: the branch is everything between, slashes included. It
+  // took the first segment after `blob/`, so `release/v2` became `release` — a 404 at best,
+  // a write to the wrong branch if one of that name existed. The item's own URL comes first
+  // because one repo can be listed twice, on two branches; the source's branch is the
+  // fallback for an item whose URL does not end in its path.
   function branchOf(item) {
-    var src = sourceOf(item.repo);
-    if (src && src.branch) return src.branch;
     var url = item.sourceUrl || "", tail = "/" + item.sourcePath, at = url.indexOf("/blob/");
     if (at !== -1 && item.sourcePath && url.slice(-tail.length) === tail) {
       var b = url.slice(at + "/blob/".length, url.length - tail.length);
       if (b) return safeDecode(b);
     }
-    return "main";
+    var src = sourceOf(item.repo);
+    return (src && src.branch) || "main";
   }
+  // The source a new puck of this repo goes to: its first `pucks` source. A repo can be
+  // listed more than once, and only a pucks source has a directory to create in.
   function sourceOf(repo) {
-    var list = (DATA && DATA.sources) || [];
-    for (var i = 0; i < list.length; i++) if (list[i].repo === repo) return list[i];
-    return null;
+    var list = (DATA && DATA.sources) || [], any = null;
+    for (var i = 0; i < list.length; i++) if (list[i].repo === repo) {
+      if (list[i].adapter === "pucks") return list[i];
+      any = any || list[i];
+    }
+    return any;
   }
 
   // Which source repos the current token can WRITE to. Editing writes to the
@@ -9925,7 +9931,7 @@
   // Existing children from such a repo are still pickable; only *making* one is not.
   function canCreateIn(repo) {
     if (!ghToken() || !canWriteRepo(repo)) return false;
-    var src = DATA.sources.filter(function (s) { return s.repo === repo; })[0];
+    var src = sourceOf(repo); // a pucks source if the repo has one, among several
     if (src) return src.adapter === "pucks";
     return DATA.items.some(function (it) { return it.repo === repo && it.native; });
   }
@@ -11423,7 +11429,7 @@
   // created there is one the harvester never reads.
   function sourceMeta(repo) {
     var src = sourceOf(repo);
-    if (src && src.path) return { dir: src.path.replace(/\/+$/, ""), branch: src.branch || "main" };
+    if (src && src.adapter === "pucks" && src.path) return { dir: src.path.replace(/\/+$/, ""), branch: src.branch || "main" };
     var items = DATA.items.filter(function (x) { return x.repo === repo; });
     var flat = items.filter(function (x) { return !/\/README\.md$/i.test(x.sourcePath); })[0];
     var any = flat || items[0];

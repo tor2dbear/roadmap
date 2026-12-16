@@ -370,8 +370,9 @@ async function main() {
       // Where this source's pucks live and on which branch — what the board needs to
       // *create* one. It used to guess both from the repo's first puck: a folder puck
       // as the first gave `roadmap/<that-slug>/` as the directory, and the new file
-      // landed where the harvester never looks.
-      path: source.path || "roadmap",
+      // landed where the harvester never looks. Only a pucks source has a directory:
+      // for checklist and prose, `path` is the one file read.
+      path: source.adapter === "pucks" ? source.path || "roadmap" : null,
       branch,
       backend: repo.backend,
       count: harvested.length,

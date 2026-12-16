@@ -239,6 +239,15 @@ export async function run({ open }) {
     };
     const b = await createFirstMember(konfigurerad);
     eq([b.write.path, b.write.branch], ["acme/alpha:plans/helt-ny-puck.md", "release/v2"], "källans egen mapp och gren");
+
+    // A checklist source's `path` is the one file it reads, not a directory: listed first
+    // for the same repo, it must not send the new puck to `ROADMAP.md/<slug>.md`.
+    const checklistFörst = (d) => {
+      d.sources.unshift({ repo: "acme/alpha", name: "Alpha", adapter: "checklist", path: "ROADMAP.md", branch: "main" });
+      return d;
+    };
+    const c = await createFirstMember(checklistFörst);
+    eq(c.write.path, "acme/alpha:roadmap/helt-ny-puck.md", "en checklist-källas fil blir ingen mapp");
   }
 
   group("en gren med snedstreck läses hel");
@@ -246,6 +255,9 @@ export async function run({ open }) {
     // `…/blob/release/v2/roadmap/x.md` was read as branch `release`.
     const gh = githubStub();
     const gren = (d) => {
+      // The repo's source says `main`: the same repo can be listed again on another
+      // branch, so the puck's own URL is what says where it lives.
+      d.sources.find((s) => s.repo === "acme/alpha").branch = "main";
       const it = d.items.find((i) => i.slug === "a-now");
       it.sourceUrl = "https://github.com/acme/alpha/blob/release/v2/" + it.sourcePath;
       return d;

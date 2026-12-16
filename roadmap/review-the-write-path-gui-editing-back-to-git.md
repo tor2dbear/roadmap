@@ -70,15 +70,18 @@ somebody's repo:
   replaced it with only the keys the save knew about.
 
 **Second slice — creating a puck.** The harvester now carries each source's `path` and
-`branch` in `sources[]`, and the board creates a puck there instead of guessing from the repo's
+`branch` in `sources[]` (`path` only for a pucks source — for the others it is a file), and the
+board creates a puck there instead of guessing from the repo's
 first puck (a folder puck first sent new files into its own directory, where nothing reads
-them). `branchOf` reads a branch with a slash whole. A new puck no longer shows a phantom
+them). `branchOf` reads a branch with a slash whole, from the puck's own URL first, since one repo can be
+listed twice on two branches. A new puck no longer shows a phantom
 `order: 0` until the harvest, and a 422 on create says what GitHub said rather than "already
 exists" for every refusal.
 
 Still open from the read, for the next PRs: status, rank and delete edits not re-deriving
 `blockedBy`/`blocks` and the signals; an issue URL from another repo linking the wrong issue;
-rank ties; an issue orphaned when linking it fails.
+rank ties; an issue orphaned when linking it fails; the New puck panel offering a `checklist` or
+`prose` source in its Repo picker (`＋ Add puck` already refuses one through `canCreateIn`).
 
 **The open questions, answered.** (1) `scripts/dep-probe.mjs` tests the client re-derivation
 against the harvester's directly — but nothing checks that every edit *calls* it, which is one of
