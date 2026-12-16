@@ -78,8 +78,14 @@ listed twice on two branches. A new puck no longer shows a phantom
 `order: 0` until the harvest, and a 422 on create says what GitHub said rather than "already
 exists" for every refusal.
 
-Still open from the read, for the next PRs: status, rank and delete edits not re-deriving
-`blockedBy`/`blocks` and the signals; an issue URL from another repo linking the wrong issue;
+**Third slice — what an edit derives.** Every edit and every rollback now re-derives what the
+harvester would: `blockedBy`/`blocks`, the rollup, and the flags that follow from the puck's
+own fields. A blocker marked done releases what it blocked. A target moved into the future,
+or an unlinked issue, loses its flag. A cleared parent loses `parent-missing`. Deleting a puck
+unlinks its children, which then show `parent-missing`. Pucks that depended on it now show it
+as a missing reference, and the total no longer counts it.
+
+Still open from the read, for the next PRs: an issue URL from another repo linking the wrong issue;
 rank ties; an issue orphaned when linking it fails; the New puck panel offering a `checklist` or
 `prose` source in its Repo picker (`＋ Add puck` already refuses one through `canCreateIn`).
 

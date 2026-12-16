@@ -173,7 +173,9 @@ export function githubStub(opts = {}) {
     async handler(route) {
       const req = route.request();
       log.push(req.method() + " " + new URL(req.url()).pathname + new URL(req.url()).search);
-      if (opts.delay) await new Promise((r) => setTimeout(r, opts.delay));
+      // `delay` holds every answer that long; a function decides per request.
+      const wait = typeof opts.delay === "function" ? opts.delay(req) : opts.delay;
+      if (wait) await new Promise((r) => setTimeout(r, wait));
       if (req.method() === "PUT") {
         const b = JSON.parse(req.postData() || "{}");
         writes.push({
@@ -200,6 +202,11 @@ export function githubStub(opts = {}) {
         if (opts.missing) return route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ message: "Not Found" }) });
         const md = "---\ntitle: Placeholder\nstatus: now\n" + extra + "updated: 2026-08-20\n---\n\n" + (opts.body != null ? opts.body : "Body") + "\n";
         return route.fulfill(ok({ sha: "sha", content: Buffer.from(md).toString("base64") }));
+      }
+      // `issue` answers creating an issue with that number, open — the half of "New issue"
+      // that succeeds before the link to it is written.
+      if (opts.issue && req.method() === "POST" && /\/issues$/.test(new URL(req.url()).pathname)) {
+        return route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ number: opts.issue, state: "open" }) });
       }
       const m = /\/repos\/([^/]+\/[^/?]+)/.exec(req.url());
       const repo = m && m[1];

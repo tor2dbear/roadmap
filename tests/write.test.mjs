@@ -14,17 +14,25 @@ const trigger = (page, text) => page.locator(".prop-trigger", { hasText: text })
 // then waited thirty seconds for a button on a page that was no longer shown.
 async function addLabel(p, tag) {
   await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
-  const btn = p.locator(".issue-editbtn:visible", { hasText: /^Edit$/ }).first();
-  const handle = await btn.elementHandle();
-  await btn.click();
+  await p.locator(".issue-editbtn:visible", { hasText: /^Edit$/ }).first().click();
   await p.waitForSelector(".token-input", { state: "visible" });
   await p.locator(".token-input").fill(tag);
   await p.keyboard.press("Enter");
-  // The picker is multi-select and writes when it closes. Close it with its own button,
-  // which toggles it — never with Escape: a failed write elsewhere can re-render the puck
-  // and take the picker with it, and an Escape that then reaches the page closes the puck
-  // itself. Checked and clicked in one step inside the page, so nothing can land between.
-  await handle.evaluate((b) => { if (document.querySelector(".pick-find")) b.click(); });
+  // The picker is multi-select and writes when it closes. Closed by a click outside it,
+  // which closes whichever surface is open, inside the page and only while one is. Not
+  // Escape, which reaches the page and closes the puck when a re-render took the picker
+  // first; not its own button, which a re-render replaces between finding and clicking it.
+  // A surface starts listening for outside clicks a tick after it opens (so the click that
+  // opened it does not close it), and under load that tick can come after this one: the
+  // click is repeated until the picker is gone.
+  for (let i = 0; i < 50 && (await p.locator(".token-input").count()); i++) {
+    await p.evaluate(() => {
+      if (!document.querySelector(".pick-find")) return;
+      document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await p.waitForTimeout(100);
+  }
   await p.waitForSelector(".token-input", { state: "detached" });
 }
 // Wait until the stub has seen `n` requests to a file, or give up after `ms`.
@@ -297,5 +305,237 @@ export async function run({ open }) {
     ok(/already exists/.test(await fel("Invalid request.\n\n\"sha\" wasn't supplied.")), "en fil som finns: already exists");
     const skyddad = await fel("Protected branch update failed");
     ok(/Protected branch/.test(skyddad) && !/already exists/.test(skyddad), `en skyddad gren säger det: ${skyddad}`);
+  }
+
+  group("en ändring härleder om det skörden härleder");
+  {
+    // A status edit re-derived the parent's rollup and nothing else: the puck it blocked
+    // stayed blocked, and its own flags kept describing the status it had left.
+    const gh = githubStub();
+    const data = (d) => {
+      const nu = d.items.find((i) => i.slug === "a-now");
+      Object.assign(nu, { issue: 5, issueState: "closed", target: "2020-01-01", signals: [{ type: "issue-closed" }, { type: "target-passed" }] });
+      const nästa = d.items.find((i) => i.slug === "a-next");
+      Object.assign(nästa, { depends: ["a-now"], blockedBy: ["alpha/a-now"] });
+      nu.blocks = ["alpha/a-next"];
+      return d;
+    };
+    const p = await open("#alpha/a-now", { token: true, github: gh.handler, data });
+    await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+    await p.locator(".pick-chip:has(.status-pill):visible").first().click();
+    await p.locator(".pick-mi:has(.status-done):visible").first().click();
+    await untilFileRequests(gh, 2);
+    const läge = await p.evaluate(() => {
+      const by = (s) => window.__ROADMAP__.items.find((i) => i.slug === s);
+      return { blockedBy: by("a-next").blockedBy, flaggor: by("a-now").signals.map((g) => g.type) };
+    });
+    eq(läge.blockedBy, [], "en blockerare som blir klar släpper den den blockerade");
+    eq(läge.flaggor, [], "och dess egna issue- och målflaggor går med den gamla statusen");
+    await open.closeAll();
+  }
+
+  group("en borttagen puck lämnar inga pekare efter sig");
+  {
+    // Deleting a parent left its children pointing at it and the total counting it, and a
+    // puck that depended on it read as ready rather than as naming something gone.
+    const gh = githubStub();
+    const data = (d) => {
+      const nästa = d.items.find((i) => i.slug === "a-next");
+      Object.assign(nästa, { depends: ["a-parent"], blockedBy: ["alpha/a-parent"] });
+      d.items.find((i) => i.slug === "a-parent").blocks = ["alpha/a-next"];
+      return d;
+    };
+    const p = await open("#alpha/a-parent", { token: true, github: gh.handler, data });
+    const före = await p.evaluate(() => window.__ROADMAP__.total);
+    p.on("dialog", (dlg) => dlg.accept());
+    await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+    await p.locator("[aria-label='More actions']:visible").first().click();
+    await p.locator(":is(button, [role=menuitem], li):visible", { hasText: /^Delete/ }).last().click();
+    await untilFileRequests(gh, 2);
+    await p.waitForTimeout(300);
+    const läge = await p.evaluate(() => {
+      const by = (s) => window.__ROADMAP__.items.find((i) => i.slug === s);
+      const barn = by("b-member");
+      return { total: window.__ROADMAP__.total, parentRef: barn.parentRef, barnflaggor: barn.signals.map((g) => g.type),
+        saknas: by("a-next").missingDepends, blockedBy: by("a-next").blockedBy };
+    });
+    eq(läge.total, före - 1, "totalen räknar inte den borttagna");
+    eq([läge.parentRef, läge.barnflaggor], [null, ["parent-missing"]], "barnet pekar inte på den och säger att föräldern saknas");
+    eq([läge.saknas, läge.blockedBy], [["a-parent"], ["a-parent"]], "den som berodde på den väntar på något som inte finns");
+    await open.closeAll();
+  }
+
+  group("ett issue som skapas men inte länkas lämnar inga falska flaggor");
+  {
+    // Creating the issue set `issueState` before the link edit recorded the old pair, so a
+    // failed link rolled back to no issue *with* the new issue's state — and a done puck
+    // was flagged as having an open issue it does not have.
+    const gh = githubStub({ issue: 42, failIf: (m) => /issue/.test(m) });
+    const p = await open("#alpha/a-done", { token: true, github: gh.handler });
+    p.on("dialog", (dlg) => dlg.accept()); // "Create a GitHub issue …?"
+    await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+    await p.locator("button:visible", { hasText: /^Link issue$/ }).first().click();
+    await p.locator(":is(button, .row):visible", { hasText: /New issue in/ }).first().click();
+    await untilFileRequests(gh, 2);
+    await p.waitForTimeout(300);
+    const läge = await p.evaluate(() => {
+      const it = window.__ROADMAP__.items.find((i) => i.slug === "a-done");
+      return { issue: it.issue, state: it.issueState, flaggor: it.signals.map((g) => g.type) };
+    });
+    ok(gh.log.some((l) => /^POST .*\/issues$/.test(l)) && gh.writes.some((w) => /issue #42/.test(w.message)),
+      `issuet skapades och länken försökte skrivas: ${JSON.stringify(gh.log)}`);
+    eq(läge, { issue: null, state: null, flaggor: [] }, "länken rullas tillbaka hel, och ingen flagga påstår något om den");
+    await open.closeAll();
+  }
+
+  group("ett nytt issue-nummer ärver inte det gamlas tillstånd, och sidopanelen räknar om");
+  {
+    // Linking another number kept the old issue's `closed`, so `issue-closed` followed it.
+    // And the sidebar counts flagged pucks: an edit that cleared the only flag left
+    // "Needs attention 1" standing over an empty view.
+    const gh = githubStub();
+    const data = (d) => {
+      const nu = d.items.find((i) => i.slug === "a-now");
+      Object.assign(nu, { issue: 5, issueState: "closed", updated: new Date().toISOString().slice(0, 10), signals: [{ type: "issue-closed" }] });
+      return d;
+    };
+    const p = await open("#alpha/a-now", { token: true, github: gh.handler, data });
+    await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+    const räknat = () => p.evaluate(() => {
+      const rad = [...document.querySelectorAll(".focusbtn")].find((b) => /attention/i.test(b.textContent));
+      return rad && !rad.hidden && rad.offsetParent ? rad.textContent.replace(/\D+/g, "") : "0";
+    });
+    eq(await räknat(), "1", "en flaggad puck räknas först");
+    await p.locator(".issue-link ~ .issue-editbtn:visible").first().click();
+    await p.waitForSelector(".fp-search", { state: "visible" });
+    await p.locator(".fp-search").fill("7");
+    await p.keyboard.press("Enter");
+    await untilFileRequests(gh, 2);
+    await p.waitForTimeout(300);
+    const flaggor = await p.evaluate(() => window.__ROADMAP__.items.find((i) => i.slug === "a-now").signals.map((g) => g.type));
+    eq(flaggor, [], "issue #7:s tillstånd är okänt tills skörden, inte #5:s");
+    eq(await räknat(), "0", "och sidopanelen räknar inte längre den");
+    await open.closeAll();
+  }
+
+  group("att ta bort den ena av två filer med samma slug tar inte bort pucken");
+  {
+    // `foo.md` and `foo/README.md`: deleting the flat file is what `slug-duplicate` asks
+    // for, and the folder becomes the puck at the next harvest. The board treated it as
+    // gone — children orphaned, dependants pointed at nothing, one less in the total.
+    const gh = githubStub();
+    const data = (d) => {
+      const f = d.items.find((i) => i.slug === "a-parent");
+      // On a branch of its own: the folder file that takes over lives there too.
+      d.sources.find((s) => s.repo === "acme/alpha").branch = "main";
+      f.sourceUrl = "https://github.com/acme/alpha/blob/release/v2/roadmap/a-parent.md";
+      Object.assign(f, { shadowed: ["roadmap/a-parent/README.md"], signals: [{ type: "slug-duplicate" }],
+        updated: new Date().toISOString().slice(0, 10) }); // fresh: no `stale` to muddy the flags
+      return d;
+    };
+    const p = await open("#alpha/a-parent", { token: true, github: gh.handler, data });
+    const före = await p.evaluate(() => window.__ROADMAP__.total);
+    p.on("dialog", (dlg) => dlg.accept());
+    await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+    await p.locator("[aria-label='More actions']:visible").first().click();
+    await p.locator(":is(button, [role=menuitem], li):visible", { hasText: /^Delete/ }).last().click();
+    await untilFileRequests(gh, 2);
+    await p.waitForTimeout(500);
+    const läge = await p.evaluate(() => {
+      const by = (s) => window.__ROADMAP__.items.find((i) => i.slug === s);
+      const f = by("a-parent");
+      return { total: window.__ROADMAP__.total, kvar: !!f, path: f && f.sourcePath, url: f && f.sourceUrl, flaggor: f && f.signals.map((g) => g.type),
+
+        barn: by("b-member").parentRef };
+    });
+    eq(läge, { total: före, kvar: true, path: "roadmap/a-parent/README.md",
+      url: "https://github.com/acme/alpha/blob/release/v2/roadmap/a-parent/README.md", flaggor: [], barn: "alpha/a-parent" },
+      "mappen tar över, och inget som pekade på pucken tappar den");
+    // What the board shows is the deleted file until the harvest reads the one left, so
+    // nothing may be edited from it: an edit would carry the deleted file's values over.
+    await p.goto(p.url().replace(/#.*$/, "") + "#alpha/a-parent");
+    await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+    eq(await p.locator(".body-edit:visible, .pick-chip.editable:has(.status-pill):visible").count(), 0,
+      "och den går inte att redigera förrän skörden läst filen som finns kvar");
+    await open.closeAll();
+  }
+
+  group("en ändring i kö skrivs inte till filen som tar över");
+  {
+    // writePuckNow reads the puck's path when it starts. A delete that finished while a
+    // second label edit waited behind the first moved the path to the surviving folder
+    // file, and the queued edit — made on the deleted file — was written there.
+    // A label commit takes two seconds; everything else answers at once. The delete is done
+    // long before the first label lands, and the second label's write starts after it.
+    const gh = githubStub({ delay: (req) => (req.method() === "PUT" ? 2000 : 50) });
+    const data = (d) => {
+      Object.assign(d.items.find((i) => i.slug === "a-parent"), { tags: ["ui"], shadowed: ["roadmap/a-parent/README.md"], signals: [{ type: "slug-duplicate" }] });
+      return d;
+    };
+    const p = await open("#alpha/a-parent", { token: true, github: gh.handler, data });
+    p.on("dialog", (dlg) => dlg.accept());
+    await addLabel(p, "ett");
+    await addLabel(p, "två");
+    await p.locator("[aria-label='More actions']:visible").first().click();
+    await p.locator(":is(button, [role=menuitem], li):visible", { hasText: /^Delete/ }).last().click();
+    await untilFileRequests(gh, 6, 20000);
+    await p.waitForTimeout(1500);
+    // The log, not `writes`: a PUT is logged when it arrives, before the stub's delay.
+    eq(gh.log.filter((l) => /^PUT .*README\.md$/.test(l)), [], "ingen skrivning hamnar i README.md");
+    await open.closeAll();
+  }
+
+  group("två bekräftelser tar bort en fil, inte båda");
+  {
+    // Delete stays in the menu while the first delete is on its way. A second one queued
+    // behind it ran after the puck had moved to the surviving file — and deleted that too.
+    const gh = githubStub({ delay: (req) => (req.method() === "DELETE" ? 1500 : 50) });
+    const data = (d) => {
+      Object.assign(d.items.find((i) => i.slug === "a-parent"), { shadowed: ["roadmap/a-parent/README.md"], signals: [{ type: "slug-duplicate" }] });
+      return d;
+    };
+    const p = await open("#alpha/a-parent", { token: true, github: gh.handler, data });
+    p.on("dialog", (dlg) => dlg.accept());
+    await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+    for (let i = 0; i < 2; i++) {
+      await p.locator("[aria-label='More actions']:visible").first().click();
+      await p.locator(":is(button, [role=menuitem], li):visible", { hasText: /^Delete/ }).last().click();
+      await p.waitForTimeout(200);
+    }
+    await p.waitForTimeout(3500);
+    eq(gh.log.filter((l) => l.startsWith("DELETE")).map((l) => l.split("/contents/")[1]), ["roadmap/a-parent.md"],
+      "bara filen som bekräftades tas bort");
+    await open.closeAll();
+  }
+
+  group("varje issue-länk minns sitt eget tillstånd");
+  {
+    // A created issue (#42, open) being linked, and #43 chosen before that write landed:
+    // the first write recorded `issueState` as it stood by then — the second edit's null —
+    // so when #43 failed, #42 came back without its `open`, and a done puck lost
+    // `issue-open` until the harvest.
+    const gh = githubStub({
+      issue: 42,
+      failIf: (m) => /issue #43/.test(m),
+      delay: (req) => (req.method() === "PUT" ? 1500 : 50),
+    });
+    const p = await open("#alpha/a-done", { token: true, github: gh.handler });
+    p.on("dialog", (dlg) => dlg.accept());
+    await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+    await p.locator("button:visible", { hasText: /^Link issue$/ }).first().click();
+    await p.locator(":is(button, .row):visible", { hasText: /New issue in/ }).first().click();
+    await p.waitForFunction(() => (window.__ROADMAP__.items.find((i) => i.slug === "a-done") || {}).issue === 42);
+    await p.locator(".issue-link ~ .issue-editbtn:visible").first().click();
+    await p.waitForSelector(".fp-search", { state: "visible" });
+    await p.locator(".fp-search").fill("43");
+    await p.keyboard.press("Enter");
+    await untilFileRequests(gh, 4, 20000);
+    await p.waitForTimeout(2500);
+    const läge = await p.evaluate(() => {
+      const it = window.__ROADMAP__.items.find((i) => i.slug === "a-done");
+      return { issue: it.issue, state: it.issueState, flaggor: it.signals.map((g) => g.type) };
+    });
+    eq(läge, { issue: 42, state: "open", flaggor: ["issue-open"] }, "#43 rullas tillbaka till #42, öppet, med sin flagga");
+    await open.closeAll();
   }
 }
