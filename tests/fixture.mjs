@@ -201,6 +201,11 @@ export function githubStub(opts = {}) {
         const md = "---\ntitle: Placeholder\nstatus: now\n" + extra + "updated: 2026-08-20\n---\n\n" + (opts.body != null ? opts.body : "Body") + "\n";
         return route.fulfill(ok({ sha: "sha", content: Buffer.from(md).toString("base64") }));
       }
+      // `issue` answers creating an issue with that number, open — the half of "New issue"
+      // that succeeds before the link to it is written.
+      if (opts.issue && req.method() === "POST" && /\/issues$/.test(new URL(req.url()).pathname)) {
+        return route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ number: opts.issue, state: "open" }) });
+      }
       const m = /\/repos\/([^/]+\/[^/?]+)/.exec(req.url());
       const repo = m && m[1];
       return route.fulfill(ok({ login: "tester", permissions: { push: !repo || !readOnly.has(repo) } }));

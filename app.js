@@ -10698,6 +10698,7 @@
     syncOwnSignals(item);
     recountParent(item && item.parentRef);
     recomputeDeps();
+    refreshNav(); // the sidebar counts flagged and ready pucks, so they move with this
   }
   var STALE_DAYS = table({ now: 21, next: 60 });
   var OWN_FLAGS = table({ stale: 1, "issue-closed": 1, "issue-open": 1, "target-passed": 1 });
@@ -11132,12 +11133,17 @@
     return wrap;
   }
 
-  function changeIssue(item, number) {
+  // `state` is the new issue's state when the caller knows it (one just created is open).
+  // Set after beginEdit has recorded the old pair: set before, a failed link rolled back
+  // to the old number with the new state, and the flags were derived from that mix.
+  function changeIssue(item, number, state) {
     number = number || null;
     if (number === (item.issue || null) || !ghToken()) return;
     var edit = beginEdit(item, "issue", { issue: item.issue, state: item.issueState });
     item.issue = number;
-    if (number == null) item.issueState = null; // unknown until reharvest
+    // Another issue's state is not this one's: unknown until the harvest reconciles it,
+    // or `issue-closed` would follow the old issue onto the new number.
+    item.issueState = number == null ? null : state || null;
     item.updated = today();
     rederive(item); renderBoard(); reopenIfOpen(item);
     toast("Saving…");
@@ -11179,7 +11185,7 @@
       if (!r.ok) throw new Error("couldn’t create the issue (" + r.status + ")");
       return r.json();
     }).then(function (data) {
-      if (data && data.number) { item.issueState = data.state || "open"; changeIssue(item, data.number); }
+      if (data && data.number) changeIssue(item, data.number, data.state || "open");
     }).catch(function (err) { toast("✗ " + (err && err.message || "issue failed"), true); });
   }
 
@@ -11213,6 +11219,18 @@
         // Ur parenten först, sen ur listan: annars stod föräldern kvar med ett barn
         // som inte finns, fel `progress` och en `rollup-open`-varning om delar som
         // inte längre är öppna — ända till nästa skörd.
+        // One of two files that spelled the same slug: the other takes over at the next
+        // harvest, so the puck stays — with the file that is left — and nothing that
+        // pointed at it is orphaned.
+        if ((item.shadowed || []).length) {
+          item.sourcePath = item.shadowed[0];
+          item.shadowed = item.shadowed.slice(1);
+          if (!item.shadowed.length) item.signals = (item.signals || []).filter(function (g) { return g.type !== "slug-duplicate"; });
+          closeModal();
+          afterEdit(item);
+          toast("✓ Deleted — " + item.sourcePath + " is the puck from the next sync");
+          return;
+        }
         var parent = item.parentRef;
         relink(item, null, null);
         // Its children still name it in their own files, so what the harvester will say

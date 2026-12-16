@@ -356,4 +356,88 @@ export async function run({ open }) {
     eq([läge.saknas, läge.blockedBy], [["a-parent"], ["a-parent"]], "den som berodde på den väntar på något som inte finns");
     await open.closeAll();
   }
+
+  group("ett issue som skapas men inte länkas lämnar inga falska flaggor");
+  {
+    // Creating the issue set `issueState` before the link edit recorded the old pair, so a
+    // failed link rolled back to no issue *with* the new issue's state — and a done puck
+    // was flagged as having an open issue it does not have.
+    const gh = githubStub({ issue: 42, failIf: (m) => /issue/.test(m) });
+    const p = await open("#alpha/a-done", { token: true, github: gh.handler });
+    p.on("dialog", (dlg) => dlg.accept()); // "Create a GitHub issue …?"
+    await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+    await p.locator("button:visible", { hasText: /^Link issue$/ }).first().click();
+    await p.locator(":is(button, .row):visible", { hasText: /New issue in/ }).first().click();
+    await untilFileRequests(gh, 2);
+    await p.waitForTimeout(300);
+    const läge = await p.evaluate(() => {
+      const it = window.__ROADMAP__.items.find((i) => i.slug === "a-done");
+      return { issue: it.issue, state: it.issueState, flaggor: it.signals.map((g) => g.type) };
+    });
+    ok(gh.log.some((l) => /^POST .*\/issues$/.test(l)) && gh.writes.some((w) => /issue #42/.test(w.message)),
+      `issuet skapades och länken försökte skrivas: ${JSON.stringify(gh.log)}`);
+    eq(läge, { issue: null, state: null, flaggor: [] }, "länken rullas tillbaka hel, och ingen flagga påstår något om den");
+    await open.closeAll();
+  }
+
+  group("ett nytt issue-nummer ärver inte det gamlas tillstånd, och sidopanelen räknar om");
+  {
+    // Linking another number kept the old issue's `closed`, so `issue-closed` followed it.
+    // And the sidebar counts flagged pucks: an edit that cleared the only flag left
+    // "Needs attention 1" standing over an empty view.
+    const gh = githubStub();
+    const data = (d) => {
+      const nu = d.items.find((i) => i.slug === "a-now");
+      Object.assign(nu, { issue: 5, issueState: "closed", updated: new Date().toISOString().slice(0, 10), signals: [{ type: "issue-closed" }] });
+      return d;
+    };
+    const p = await open("#alpha/a-now", { token: true, github: gh.handler, data });
+    await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+    const räknat = () => p.evaluate(() => {
+      const rad = [...document.querySelectorAll(".focusbtn")].find((b) => /attention/i.test(b.textContent));
+      return rad && !rad.hidden && rad.offsetParent ? rad.textContent.replace(/\D+/g, "") : "0";
+    });
+    eq(await räknat(), "1", "en flaggad puck räknas först");
+    await p.locator(".issue-link ~ .issue-editbtn:visible").first().click();
+    await p.waitForSelector(".fp-search", { state: "visible" });
+    await p.locator(".fp-search").fill("7");
+    await p.keyboard.press("Enter");
+    await untilFileRequests(gh, 2);
+    await p.waitForTimeout(300);
+    const flaggor = await p.evaluate(() => window.__ROADMAP__.items.find((i) => i.slug === "a-now").signals.map((g) => g.type));
+    eq(flaggor, [], "issue #7:s tillstånd är okänt tills skörden, inte #5:s");
+    eq(await räknat(), "0", "och sidopanelen räknar inte längre den");
+    await open.closeAll();
+  }
+
+  group("att ta bort den ena av två filer med samma slug tar inte bort pucken");
+  {
+    // `foo.md` and `foo/README.md`: deleting the flat file is what `slug-duplicate` asks
+    // for, and the folder becomes the puck at the next harvest. The board treated it as
+    // gone — children orphaned, dependants pointed at nothing, one less in the total.
+    const gh = githubStub();
+    const data = (d) => {
+      const f = d.items.find((i) => i.slug === "a-parent");
+      Object.assign(f, { shadowed: ["roadmap/a-parent/README.md"], signals: [{ type: "slug-duplicate" }],
+        updated: new Date().toISOString().slice(0, 10) }); // fresh: no `stale` to muddy the flags
+      return d;
+    };
+    const p = await open("#alpha/a-parent", { token: true, github: gh.handler, data });
+    const före = await p.evaluate(() => window.__ROADMAP__.total);
+    p.on("dialog", (dlg) => dlg.accept());
+    await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+    await p.locator("[aria-label='More actions']:visible").first().click();
+    await p.locator(":is(button, [role=menuitem], li):visible", { hasText: /^Delete/ }).last().click();
+    await untilFileRequests(gh, 2);
+    await p.waitForTimeout(300);
+    const läge = await p.evaluate(() => {
+      const by = (s) => window.__ROADMAP__.items.find((i) => i.slug === s);
+      const f = by("a-parent");
+      return { total: window.__ROADMAP__.total, kvar: !!f, path: f && f.sourcePath, flaggor: f && f.signals.map((g) => g.type),
+        barn: by("b-member").parentRef };
+    });
+    eq(läge, { total: före, kvar: true, path: "roadmap/a-parent/README.md", flaggor: [], barn: "alpha/a-parent" },
+      "mappen tar över, och inget som pekade på pucken tappar den");
+    await open.closeAll();
+  }
 }
