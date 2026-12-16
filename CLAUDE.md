@@ -129,7 +129,9 @@ tagged `product` track this direction.
 
 - `data/roadmap.json` — canonical machine-readable aggregate (read this to reason
   about the roadmap programmatically). Shape: `{ generatedAt, statuses, counts,
-  total, sources[], items[] }`. Each item: `{ id, repo, repoName, repoColor,
+  total, sources[], items[] }`. Each source: `{ repo, name, blurb, color, url, adapter, path,
+  branch, backend, count, native, error, lastSeen? }` — `path`/`branch` are where its pucks live, which the board
+  needs to create one (`path` is `null` for a checklist or prose source). Each item: `{ id, repo, repoName, repoColor,
   slug, title, status, priority, tags[], updated, created, target, issue, issueState, order,
   depends[], blockedBy[], blocks[], missingDepends[], parent, parentRef, children[],
   progress, owner, agent, body, sourcePath, sourceUrl, adapter, native, signals[], shadowed[]? }`. `owner` is a GitHub handle (or `null`) — thin collaboration, a

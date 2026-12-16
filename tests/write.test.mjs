@@ -14,11 +14,17 @@ const trigger = (page, text) => page.locator(".prop-trigger", { hasText: text })
 // then waited thirty seconds for a button on a page that was no longer shown.
 async function addLabel(p, tag) {
   await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
-  await p.locator(".issue-editbtn:visible", { hasText: /^Edit$/ }).first().click();
+  const btn = p.locator(".issue-editbtn:visible", { hasText: /^Edit$/ }).first();
+  const handle = await btn.elementHandle();
+  await btn.click();
   await p.waitForSelector(".token-input", { state: "visible" });
   await p.locator(".token-input").fill(tag);
   await p.keyboard.press("Enter");
-  if (await p.locator(".token-input").count()) await p.locator(".token-input").press("Escape", { timeout: 2000 }).catch(() => {});
+  // The picker is multi-select and writes when it closes. Close it with its own button,
+  // which toggles it — never with Escape: a failed write elsewhere can re-render the puck
+  // and take the picker with it, and an Escape that then reaches the page closes the puck
+  // itself. Checked and clicked in one step inside the page, so nothing can land between.
+  await handle.evaluate((b) => { if (document.querySelector(".pick-find")) b.click(); });
   await p.waitForSelector(".token-input", { state: "detached" });
 }
 // Wait until the stub has seen `n` requests to a file, or give up after `ms`.
@@ -202,5 +208,94 @@ export async function run({ open }) {
     const sagt = await p.evaluate(() => (document.querySelector(".toast") || {}).textContent || "");
     ok(/✓/.test(sagt) && !/changed/.test(sagt), `sparad, ingen konflikt: ${sagt}`);
     await open.closeAll();
+  }
+
+  group("en ny puck hamnar där harvestern letar");
+  {
+    // The directory used to be guessed from the repo's first puck. A folder puck first
+    // gave `roadmap/<its-slug>/`, and the new file landed where nothing reads it.
+    const createFirstMember = async (data) => {
+      const gh = githubStub();
+      const p = await open("#alpha/a-parent", { token: true, github: gh.handler, data });
+      await trigger(p, "Add puck").click();
+      await p.waitForSelector(".pick-find input");
+      await p.locator(".pick-find input").fill("Helt ny puck");
+      await p.waitForSelector(".pick-create");
+      await p.locator(".pick-create").click();
+      await untilFileRequests(gh, 1);
+      await p.waitForTimeout(300);
+      const order = await p.evaluate(() => (window.__ROADMAP__.items.find((i) => i.slug === "helt-ny-puck") || {}).order);
+      await open.closeAll();
+      return { write: gh.writes.find((w) => /helt-ny-puck/.test(w.path)) || {}, order };
+    };
+    const mappFörst = (d) => {
+      const alpha = d.items.filter((i) => i.repo === "acme/alpha");
+      alpha.forEach((i) => { i.sourcePath = "roadmap/" + i.slug + "/README.md"; i.sourceUrl = "https://github.com/acme/alpha/blob/main/" + i.sourcePath; });
+      return d;
+    };
+    const a = await createFirstMember(mappFörst);
+    eq(a.write.path, "acme/alpha:roadmap/helt-ny-puck.md", "en mapp-puck först flyttar inte nya puckar in i sin egen mapp");
+    eq(a.order, null, "och den nya pucken har ingen påhittad ordning");
+
+    // The source's own directory and branch, carried in the payload, win over any guess.
+    const konfigurerad = (d) => {
+      d.sources.find((s) => s.repo === "acme/alpha").path = "plans";
+      d.sources.find((s) => s.repo === "acme/alpha").branch = "release/v2";
+      return d;
+    };
+    const b = await createFirstMember(konfigurerad);
+    eq([b.write.path, b.write.branch], ["acme/alpha:plans/helt-ny-puck.md", "release/v2"], "källans egen mapp och gren");
+
+    // A checklist source's `path` is the one file it reads, not a directory: listed first
+    // for the same repo, it must not send the new puck to `ROADMAP.md/<slug>.md`.
+    const checklistFörst = (d) => {
+      d.sources.unshift({ repo: "acme/alpha", name: "Alpha", adapter: "checklist", path: "ROADMAP.md", branch: "main" });
+      return d;
+    };
+    const c = await createFirstMember(checklistFörst);
+    eq(c.write.path, "acme/alpha:roadmap/helt-ny-puck.md", "en checklist-källas fil blir ingen mapp");
+  }
+
+  group("en gren med snedstreck läses hel");
+  {
+    // `…/blob/release/v2/roadmap/x.md` was read as branch `release`.
+    const gh = githubStub();
+    const gren = (d) => {
+      // The repo's source says `main`: the same repo can be listed again on another
+      // branch, so the puck's own URL is what says where it lives.
+      d.sources.find((s) => s.repo === "acme/alpha").branch = "main";
+      const it = d.items.find((i) => i.slug === "a-now");
+      it.sourceUrl = "https://github.com/acme/alpha/blob/release/v2/" + it.sourcePath;
+      return d;
+    };
+    const p = await open("#alpha/a-now", { token: true, github: gh.handler, data: gren });
+    await addLabel(p, "ny");
+    await untilFileRequests(gh, 2);
+    const läst = gh.log.find((l) => l.startsWith("GET") && l.includes("/contents/")) || "";
+    ok(/ref=release%2Fv2$/.test(läst), `läser från hela grenen: ${läst}`);
+    eq((gh.writes[0] || {}).branch, "release/v2", "och skriver till den");
+    await open.closeAll();
+  }
+
+  group("ett 422 vid skapande säger vad GitHub sa");
+  {
+    // Every 422 read "already exists". GitHub uses it for a file that is there (it
+    // asks for a sha) and for other refusals — a protected branch among them.
+    const fel = async (message) => {
+      const gh = githubStub({ createReply: { status: 422, message } });
+      const p = await open("#alpha/a-parent", { token: true, github: gh.handler });
+      await trigger(p, "Add puck").click();
+      await p.waitForSelector(".pick-find input");
+      await p.locator(".pick-find input").fill("Ännu en puck");
+      await p.waitForSelector(".pick-create");
+      await p.locator(".pick-create").click();
+      await p.waitForFunction(() => /✗/.test((document.querySelector(".toast") || {}).textContent || ""), null, { timeout: 10000 }).catch(() => {});
+      const sagt = await p.evaluate(() => (document.querySelector(".toast") || {}).textContent || "");
+      await open.closeAll();
+      return sagt;
+    };
+    ok(/already exists/.test(await fel("Invalid request.\n\n\"sha\" wasn't supplied.")), "en fil som finns: already exists");
+    const skyddad = await fel("Protected branch update failed");
+    ok(/Protected branch/.test(skyddad) && !/already exists/.test(skyddad), `en skyddad gren säger det: ${skyddad}`);
   }
 }
