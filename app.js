@@ -4721,7 +4721,7 @@
     body.innerHTML = renderMd(item.body || "(no details)");
     overview.appendChild(body);
 
-    if (ghToken() && item.native) {
+    if (editable) { // the rail's gate: a body edit is a write like the rest
       var editBtn = el("button", "linklike body-edit", "Edit body");
       editBtn.insertBefore(icon("edit", "inline"), editBtn.firstChild);
       editBtn.type = "button";
@@ -9921,8 +9921,8 @@
     // before writableRepos/readOnlyRepos are assigned (they mean "not checked yet").
     return (writableRepos == null || writableRepos.has(repo)) && !(readOnlyRepos && readOnlyRepos.has(repo));
   }
-  // Pucks whose file on the board is not the one in the repo yet: not editable until read
-  // (the folder copy of a duplicate slug, the moment its flat twin is deleted).
+  // Pucks whose file on the board is not the one in the repo any more: not editable until
+  // the next harvest (the folder copy of a duplicate slug, once its flat twin is deleted).
   var awaitingFile = dict();
   function canWrite(item) { return !(awaitingFile && awaitingFile[item.id]) && canWriteRepo(item.repo); }
   // Writing is not the same question as *creating*. A `checklist`/`prose` source can be
@@ -11212,40 +11212,6 @@
       })
       .then(function (r) { assertWrite(r, item); });
   }
-  // Load the fields of a promoted folder file into the puck — what the harvester will
-  // read there — so its status, parent and blockers are the surviving file's, not the
-  // deleted one's. The fields a user edits and the derivations hang off; the rest waits
-  // for the harvest.
-  function readSurvivor(item) {
-    var api = "https://api.github.com/repos/" + item.repo + "/contents/" + item.sourcePath.split("/").map(encodeURIComponent).join("/");
-    return fetch(api + "?ref=" + encodeURIComponent(branchOf(item)), {
-      headers: { Authorization: "Bearer " + ghToken(), Accept: "application/vnd.github+json" }, cache: "no-store",
-    }).then(function (r) { assertRead(r, item); return r.json(); }).then(function (info) {
-      var text = b64decode(info.content), f = fmt();
-      if (f.readBody(text) == null) throw new Error("no frontmatter");
-      var one = function (k) { return f.readScalar(text, k); };
-      item.title = one("title") || item.slug;
-      // normalizeStatus' rule (scripts/lib/adapters.mjs): trimmed, lower-cased, else inbox.
-      var st = String(one("status") || "").trim().toLowerCase();
-      item.status = STATUS_LABEL[st] ? st : "inbox";
-      item.priority = one("priority"); item.target = one("target");
-      item.owner = one("owner"); item.agent = one("agent");
-      var n = parseInt(one("issue"), 10);
-      if ((n || null) !== (item.issue || null)) { item.issue = n || null; item.issueState = null; }
-      var ord = Number(one("order")); item.order = one("order") != null && isFinite(ord) ? ord : null;
-      item.updated = one("updated") || item.updated;
-      item.tags = f.readList(text, "tags") || [];
-      item.depends = f.readList(text, "depends") || [];
-      item.body = f.readBody(text);
-      // The harvester's two outcomes for a `parent:` that does not link: a loop is cut and
-      // flagged `parent-cycle`, a name that matches nothing is `parent-missing`.
-      var raw = one("parent"), to = raw ? resolveRef(item, raw) : null;
-      var loops = !!to && (to === item || wouldLoop(item, to.id));
-      relink(item, to && !loops ? to.id : null, raw);
-      item.signals = (item.signals || []).filter(function (g) { return g.type !== "parent-missing" && g.type !== "parent-cycle"; });
-      if (raw && !item.parentRef) item.signals = item.signals.concat([{ type: loops ? "parent-cycle" : "parent-missing" }]);
-    });
-  }
   function confirmDeletePuck(item) {
     if (!canWrite(item)) return;
     if (!window.confirm("Delete “" + item.title + "”?\n\nThis removes " + item.sourcePath + " from " + item.repoName +
@@ -11268,20 +11234,14 @@
           item.shadowed = item.shadowed.slice(1);
           if (!item.shadowed.length) item.signals = (item.signals || []).filter(function (g) { return g.type !== "slug-duplicate"; });
           closeModal();
-          // What the board shows is still the deleted file. Until the surviving one is
-          // read, nothing may be edited from it: an edit would carry the deleted file's
-          // values into a file that says something else.
+          // What the board shows is still the deleted file, and the surviving one may say
+          // something else. Reading it here would mean a second copy of the harvester's
+          // reading of a file — case, quoting, handles, loops — and each copy found so far
+          // disagreed with it somewhere. So the puck stays, unlinked from nothing, and is
+          // read-only until the harvest reads the file that is left.
           awaitingFile[item.id] = 1;
           afterEdit(item);
-          toast("✓ Deleted — reading " + item.sourcePath + "…");
-          readSurvivor(item).then(function () {
-            delete awaitingFile[item.id];
-            afterEdit(item);
-            toast("✓ Deleted — " + item.sourcePath + " is the puck now");
-          }, function () {
-            afterEdit(item); // stays read-only until the next harvest says what it is
-            toast("✓ Deleted — " + item.sourcePath + " takes over at the next sync", true);
-          });
+          toast("✓ Deleted — " + item.sourcePath + " takes over at the next sync; read-only until then");
           return;
         }
         var parent = item.parentRef;
