@@ -1,8 +1,8 @@
 ---
 title: "Review the write path: GUI editing back to git"
-status: later
+status: now
 tags: [review, ui]
-updated: 2026-09-21
+updated: 2026-12-16
 created: 2026-09-21
 parent: read-the-board-surface-by-surface
 order: 30
@@ -50,3 +50,33 @@ Those are the claims the re-derivation has to honour.
   fixture into both, compare — rather than by reading both and reasoning?
 - Optimistic edits: what does the board show between the write and the next
   harvest if the write fails?
+
+## Progress
+
+**2026-12-16 — read, and the first slice fixed.** A cold break-mode read of the whole surface
+found thirteen defects. The first PR takes the ones where a write lands the wrong thing in
+somebody's repo:
+
+- Edits were computed from the harvest, not the file: a label or blocker committed since the
+  harvest was deleted by the next board edit of that list, and a body edit overwrote text an
+  agent had written since. Lists now apply the change to the file's own list; a body is only
+  replaced if the file still holds the body the editor opened with.
+- The read before each write was served from the browser's cache for up to a minute, so a
+  second edit could carry a stale sha. Reads are `no-store`, and writes to one puck queue.
+- A failed write rolled back past a later edit to the same field.
+- A 404 on the read said "No write access" and locked the whole repo; it is a moved file.
+- A failed body save threw the text away and pulled the reader back to the puck.
+- Saving a view or the workspace settings over a `board.config.json` that does not parse
+  replaced it with only the keys the save knew about.
+
+Still open from the read, for the next PRs: new pucks committed into a folder puck's directory
+and the source's `path`/`branch` never reaching the board; `branchOf` with a slash in the branch;
+status, rank and delete edits not re-deriving `blockedBy`/`blocks` and the signals; an issue URL
+from another repo linking the wrong issue; rank ties; a new puck's phantom `order: 0`; error
+wording for 409/422 on create; an issue orphaned when linking it fails.
+
+**The open questions, answered.** (1) `scripts/dep-probe.mjs` tests the client re-derivation
+against the harvester's directly — but nothing checks that every edit *calls* it, which is one of
+the open defects above. (2) Between a failed write and the next harvest the board rolls the edit
+back and says why; between a *successful* write and the next harvest, the edit lives only in that
+tab, and a reload shows the harvest — which is why a write must start from the file.

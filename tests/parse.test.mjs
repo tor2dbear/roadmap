@@ -118,6 +118,18 @@ export async function run() {
     eq(d.status, "now", "och resten läses som vanligt");
   }
 
+  group("tavlan läser en lista i filen som harvestern läser den");
+  {
+    // `tags: a, b` is one label to the harvester. The board read it as two, so removing
+    // the label it showed removed nothing and said "saved".
+    const { readList } = globalThis.__PUCK_FORMAT__;
+    eq(readList("---\ntags: ui, api\n---\n", "tags"), ["ui, api"], "en bar lista med komma är ett värde");
+    eq(readList("---\ntags: [ui, api]\n---\n", "tags"), ["ui", "api"], "en hakparentes är en lista");
+    eq(readList("---\ntags:\n  - ui\n  - \"a b\"\n---\n", "tags"), ["ui", "a b"], "och en blocklista likaså");
+    eq(readList("---\ntitle: x\n---\n", "tags"), [], "och ett fält som saknas är tomt");
+    eq(parseFrontmatter("---\ntags: ui, api\n---\n").data.tags, "ui, api", "som harvesterns läsare");
+  }
+
   group("tavlans skrivare skriver det CLI:t skriver");
   {
     // The board writes through format.js's setField since the port of etapp #6, so these
