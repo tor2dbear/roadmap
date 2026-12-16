@@ -451,4 +451,34 @@ export async function run({ open }) {
     ok(/README\.md\?ref=release%2Fv2$/.test(läst), `den kvarvarande filen läses från pucken grenen: ${läst}`);
     await open.closeAll();
   }
+
+  group("en fil som tar över läses som skörden läser den");
+  {
+    // `status: Done` is `done` to the harvester, which lower-cases; read as written it was
+    // no status at all, so the survivor fell to inbox and blocked what depended on it. And
+    // a `parent:` naming one of its own children made the two each other's parent, and
+    // the tree dropped both — the harvester cuts that link and flags it.
+    const gh = githubStub({ status: "Done", extra: "parent: acme/beta#b-member\n" });
+    const data = (d) => {
+      const f = d.items.find((i) => i.slug === "a-parent");
+      Object.assign(f, { shadowed: ["roadmap/a-parent/README.md"], signals: [{ type: "slug-duplicate" }] });
+      return d;
+    };
+    const p = await open("#alpha/a-parent", { token: true, github: gh.handler, data });
+    p.on("dialog", (dlg) => dlg.accept());
+    await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+    await p.locator("[aria-label='More actions']:visible").first().click();
+    await p.locator(":is(button, [role=menuitem], li):visible", { hasText: /^Delete/ }).last().click();
+    await untilFileRequests(gh, 3);
+    await p.waitForTimeout(300);
+    const läge = await p.evaluate(() => {
+      const by = (s) => window.__ROADMAP__.items.find((i) => i.slug === s);
+      const f = by("a-parent");
+      return { status: f.status, parentRef: f.parentRef, slinga: f.signals.some((g) => g.type === "parent-cycle"),
+        barn: by("b-member").parentRef };
+    });
+    eq(läge, { status: "done", parentRef: null, slinga: true, barn: "alpha/a-parent" },
+      "statusen gemenas, och en förälder som sluter en slinga kopplas inte");
+    await open.closeAll();
+  }
 }

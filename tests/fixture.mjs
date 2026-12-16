@@ -198,7 +198,8 @@ export function githubStub(opts = {}) {
       // has to serve the file the board is showing.
       if (req.url().includes("/contents/")) {
         if (opts.missing) return route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ message: "Not Found" }) });
-        const md = "---\ntitle: Placeholder\nstatus: now\n" + extra + "updated: 2026-08-20\n---\n\n" + (opts.body != null ? opts.body : "Body") + "\n";
+        // `status` sets the file's status line as written, spelling and all.
+        const md = "---\ntitle: Placeholder\nstatus: " + (opts.status || "now") + "\n" + extra + "updated: 2026-08-20\n---\n\n" + (opts.body != null ? opts.body : "Body") + "\n";
         return route.fulfill(ok({ sha: "sha", content: Buffer.from(md).toString("base64") }));
       }
       // `issue` answers creating an issue with that number, open — the half of "New issue"

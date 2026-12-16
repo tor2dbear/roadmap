@@ -11225,7 +11225,8 @@
       if (f.readBody(text) == null) throw new Error("no frontmatter");
       var one = function (k) { return f.readScalar(text, k); };
       item.title = one("title") || item.slug;
-      var st = one("status");
+      // normalizeStatus' rule (scripts/lib/adapters.mjs): trimmed, lower-cased, else inbox.
+      var st = String(one("status") || "").trim().toLowerCase();
       item.status = STATUS_LABEL[st] ? st : "inbox";
       item.priority = one("priority"); item.target = one("target");
       item.owner = one("owner"); item.agent = one("agent");
@@ -11236,10 +11237,13 @@
       item.tags = f.readList(text, "tags") || [];
       item.depends = f.readList(text, "depends") || [];
       item.body = f.readBody(text);
+      // The harvester's two outcomes for a `parent:` that does not link: a loop is cut and
+      // flagged `parent-cycle`, a name that matches nothing is `parent-missing`.
       var raw = one("parent"), to = raw ? resolveRef(item, raw) : null;
-      relink(item, to && to !== item ? to.id : null, raw);
+      var loops = !!to && (to === item || wouldLoop(item, to.id));
+      relink(item, to && !loops ? to.id : null, raw);
       item.signals = (item.signals || []).filter(function (g) { return g.type !== "parent-missing" && g.type !== "parent-cycle"; });
-      if (raw && !item.parentRef) item.signals = item.signals.concat([{ type: "parent-missing" }]);
+      if (raw && !item.parentRef) item.signals = item.signals.concat([{ type: loops ? "parent-cycle" : "parent-missing" }]);
     });
   }
   function confirmDeletePuck(item) {
