@@ -181,6 +181,9 @@ export function githubStub(opts = {}) {
           content: b.content ? Buffer.from(b.content, "base64").toString("utf8") : "",
           message: b.message || "",
         });
+        // `failIf` fails only the writes whose commit message it accepts, with a 409 — a
+        // conflict, which leaves the repo writable, so a later write can still land.
+        if (opts.failIf && opts.failIf(b.message || "")) return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ message: "Conflict" }) });
         if (failWrites) return route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ message: "Forbidden" }) });
         return route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ content: { sha: "sha" } }) });
       }

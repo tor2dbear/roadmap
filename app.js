@@ -10003,12 +10003,16 @@
   // A→B→A sequence fooled a check on the value. So each edit takes a generation number,
   // only the newest edit of a field may roll it back, and it rolls back to the last value
   // that was actually *written* — the harvest's, until a write succeeds.
-  var editGen = dict(), editConfirmed = dict();
+  //
+  // Only the field is tracked per field. `updated` belongs to the whole puck — any write
+  // that lands bumps it — so it is tracked per puck, and restored from there.
+  var editGen = dict(), editConfirmed = dict(), puckUpdated = dict();
   function beginEdit(item, field, current) {
     var key = item.id + "\u0000" + field;
-    if (!(key in editConfirmed)) editConfirmed[key] = { value: current, updated: item.updated };
+    if (!(key in editConfirmed)) editConfirmed[key] = { value: current };
+    if (!(item.id in puckUpdated)) puckUpdated[item.id] = item.updated;
     editGen[key] = (editGen[key] || 0) + 1;
-    return { key: key, gen: editGen[key] };
+    return { key: key, gen: editGen[key], id: item.id };
   }
   // After a write lands with something the board did not show (a list the file had grown
   // since the harvest): redraw the board, and the open puck only if nobody is typing in it.
@@ -10016,11 +10020,12 @@
     renderBoard();
     reopenIfOpen(item);
   }
-  function editWritten(t, value) { editConfirmed[t.key] = { value: value, updated: today() }; }
+  function editWritten(t, value) { editConfirmed[t.key] = { value: value }; puckUpdated[t.id] = today(); }
   // The value to restore, or `undefined` when a newer edit of the same field owns it.
+  // `updated` comes back as the puck's last written date, whichever field wrote it.
   function editFailed(t) {
     if (editGen[t.key] !== t.gen) return undefined;
-    return editConfirmed[t.key];
+    return { value: editConfirmed[t.key].value, updated: puckUpdated[t.id] };
   }
 
   // A list edit as a change, applied to the list the file holds now: what the user added
@@ -10877,6 +10882,10 @@
       "roadmap: " + item.slug + (raw ? " → parent " + raw : " out of its parent"));
   }
   // `parentId` is a board id ("repo/slug") or null to take the puck out.
+  var PARENT_FLAG = table({ "parent-missing": 1, "parent-cycle": 1 });
+  function parentFlags(signals) {
+    return (signals || []).filter(function (g) { return PARENT_FLAG[g.type]; });
+  }
   function changeParent(item, parentId) {
     parentId = parentId || null;
     if (!ghToken()) return;
@@ -10896,7 +10905,7 @@
     // it knows exactly which flag stood there, so it puts that one back. (`filter` builds
     // a new array, so holding the old reference is holding the old value.)
     var prevSignals = item.signals;
-    var edit = beginEdit(item, "parent", { ref: prevRef, raw: prevRaw, signals: prevSignals });
+    var edit = beginEdit(item, "parent", { ref: prevRef, raw: prevRaw, flags: parentFlags(prevSignals) });
     relink(item, parentId, raw);
     item.updated = today();
     // Both ends changed, and the parent is as likely to be the page you're on: adding
@@ -10906,14 +10915,17 @@
     toast("Saving…");
     commitParent(item, raw)
       .then(function () {
-        editWritten(edit, { ref: parentId, raw: raw, signals: item.signals });
+        editWritten(edit, { ref: parentId, raw: raw, flags: parentFlags(item.signals) });
         toast(raw ? "✓ Part of " + target.title + " — live in ~1 min" : "✓ Out of its parent — live in ~1 min");
       })
       .catch(function (err) {
         var was = editFailed(edit);
         if (was) {
           relink(item, was.value.ref, was.value.raw);
-          item.signals = was.value.signals;
+          // Only the parent's own flags come back: the rest of `signals` belongs to other
+          // fields, which may have moved on since (a rollup flag from a status edit).
+          item.signals = (item.signals || []).filter(function (g) { return !PARENT_FLAG[g.type]; })
+            .concat(was.value.flags);
           item.updated = was.updated;
         }
         noteWriteError(item, err);

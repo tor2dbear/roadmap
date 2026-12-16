@@ -154,4 +154,31 @@ export async function run({ open }) {
     eq(gh.writes.length, 1, "och sparar man ändå, med det framför sig, går det igenom");
     await open.closeAll();
   }
+
+  group("en misslyckad ändring lämnar `updated` som filen har det");
+  {
+    // `updated` belongs to the puck, not to a field. A label edit that failed after a body
+    // save had landed put back the date the label field first saw — the harvest's —
+    // though the file had just been bumped by the body.
+    const idag = new Date().toISOString().slice(0, 10);
+    const gh = githubStub({ failIf: (m) => /labels/.test(m) });
+    const p = await open("#alpha/a-now", { token: true, github: gh.handler });
+    const updated = () => p.evaluate(() => window.__ROADMAP__.items.find((i) => i.slug === "a-now").updated);
+    await addLabel(p, "ett");
+    await untilFileRequests(gh, 2);
+    await p.waitForTimeout(300);
+    const harvest = await updated();
+    ok(harvest !== idag, `den första misslyckade etiketten lämnar skördens datum: ${harvest}`);
+    await p.locator(".body-edit").click();
+    await p.waitForSelector(".body-editor");
+    await p.locator(".body-editor").fill("Body");
+    await p.locator(".body-edit-actions .primary").click();
+    await untilFileRequests(gh, 4);
+    await p.waitForTimeout(300);
+    await addLabel(p, "två");
+    await untilFileRequests(gh, 6);
+    await p.waitForTimeout(300);
+    eq(await updated(), idag, "men efter en brödtext som landade är det dagens datum, också när nästa etikett faller");
+    await open.closeAll();
+  }
 }
