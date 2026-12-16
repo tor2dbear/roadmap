@@ -495,10 +495,11 @@ From the shared rules in `.shared/`:
 - **No changelog** (`.shared/rules/versioning.md`): the aggregator is a live instance with no
   releases; `package.json`'s `1.0.0` is a placeholder. The fleet check runs without its
   changelog part. (The *product*, tor2dbear/etapp, is where releases would belong.)
-- **Puck-only edits go straight to `main`** (`.shared/rules/git-and-pr.md`): a change to a
-  puck in `roadmap/*.md` — through the CLI, the board, or by hand as `AGENTS.md` describes — may
-  be committed to `main` without a PR, as the board's write path does. Code, workflows, docs and
-  config go through a PR.
+- **The board closes pucks on `main`** (`.shared/rules/git-and-pr.md`): planning goes straight to
+  `main` under the shared rule, but the board's write path and the CLI commit *any* puck field
+  that way — `status: done` and edits to a done puck included, which the shared rule sends
+  through a PR. A puck edited here is that commit; code, workflows, docs and config still go
+  through a PR.
 - **Swedish in tests and pucks** (`.shared/rules/language.md`): the test suite's assertion
   messages and many pucks are in Swedish, and may stay so. New code, comments, commits and PR
   titles are in English.
