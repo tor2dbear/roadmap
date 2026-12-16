@@ -9921,7 +9921,10 @@
     // before writableRepos/readOnlyRepos are assigned (they mean "not checked yet").
     return (writableRepos == null || writableRepos.has(repo)) && !(readOnlyRepos && readOnlyRepos.has(repo));
   }
-  function canWrite(item) { return canWriteRepo(item.repo); }
+  // Pucks whose file on the board is not the one in the repo yet: not editable until read
+  // (the folder copy of a duplicate slug, the moment its flat twin is deleted).
+  var awaitingFile = dict();
+  function canWrite(item) { return !(awaitingFile && awaitingFile[item.id]) && canWriteRepo(item.repo); }
   // Writing is not the same question as *creating*. A `checklist`/`prose` source can be
   // perfectly writable and still be the wrong place for a new file: the harvester runs
   // that repo's own adapter, which reads one file and one section and has never heard of
@@ -11209,6 +11212,36 @@
       })
       .then(function (r) { assertWrite(r, item); });
   }
+  // Load the fields of a promoted folder file into the puck — what the harvester will
+  // read there — so its status, parent and blockers are the surviving file's, not the
+  // deleted one's. The fields a user edits and the derivations hang off; the rest waits
+  // for the harvest.
+  function readSurvivor(item) {
+    var api = "https://api.github.com/repos/" + item.repo + "/contents/" + item.sourcePath.split("/").map(encodeURIComponent).join("/");
+    return fetch(api + "?ref=" + encodeURIComponent(branchOf(item)), {
+      headers: { Authorization: "Bearer " + ghToken(), Accept: "application/vnd.github+json" }, cache: "no-store",
+    }).then(function (r) { assertRead(r, item); return r.json(); }).then(function (info) {
+      var text = b64decode(info.content), f = fmt();
+      if (f.readBody(text) == null) throw new Error("no frontmatter");
+      var one = function (k) { return f.readScalar(text, k); };
+      item.title = one("title") || item.slug;
+      var st = one("status");
+      item.status = STATUS_LABEL[st] ? st : "inbox";
+      item.priority = one("priority"); item.target = one("target");
+      item.owner = one("owner"); item.agent = one("agent");
+      var n = parseInt(one("issue"), 10);
+      if ((n || null) !== (item.issue || null)) { item.issue = n || null; item.issueState = null; }
+      var ord = Number(one("order")); item.order = one("order") != null && isFinite(ord) ? ord : null;
+      item.updated = one("updated") || item.updated;
+      item.tags = f.readList(text, "tags") || [];
+      item.depends = f.readList(text, "depends") || [];
+      item.body = f.readBody(text);
+      var raw = one("parent"), to = raw ? resolveRef(item, raw) : null;
+      relink(item, to && to !== item ? to.id : null, raw);
+      item.signals = (item.signals || []).filter(function (g) { return g.type !== "parent-missing" && g.type !== "parent-cycle"; });
+      if (raw && !item.parentRef) item.signals = item.signals.concat([{ type: "parent-missing" }]);
+    });
+  }
   function confirmDeletePuck(item) {
     if (!canWrite(item)) return;
     if (!window.confirm("Delete “" + item.title + "”?\n\nThis removes " + item.sourcePath + " from " + item.repoName +
@@ -11231,8 +11264,20 @@
           item.shadowed = item.shadowed.slice(1);
           if (!item.shadowed.length) item.signals = (item.signals || []).filter(function (g) { return g.type !== "slug-duplicate"; });
           closeModal();
+          // What the board shows is still the deleted file. Until the surviving one is
+          // read, nothing may be edited from it: an edit would carry the deleted file's
+          // values into a file that says something else.
+          awaitingFile[item.id] = 1;
           afterEdit(item);
-          toast("✓ Deleted — " + item.sourcePath + " is the puck from the next sync");
+          toast("✓ Deleted — reading " + item.sourcePath + "…");
+          readSurvivor(item).then(function () {
+            delete awaitingFile[item.id];
+            afterEdit(item);
+            toast("✓ Deleted — " + item.sourcePath + " is the puck now");
+          }, function () {
+            afterEdit(item); // stays read-only until the next harvest says what it is
+            toast("✓ Deleted — " + item.sourcePath + " takes over at the next sync", true);
+          });
           return;
         }
         var parent = item.parentRef;

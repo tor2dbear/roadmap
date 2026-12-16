@@ -341,6 +341,19 @@
   // What a file says now, read with the same fences the writers use. The board edits
   // lists and bodies against these — not against the harvest it is showing, which can be
   // an hour behind the file.
+  // One scalar field as the file spells it, unquoted; `null` when absent or empty. For a
+  // reader that needs a field's value without the whole parser: the board, when a file it
+  // has not harvested becomes a puck (the folder copy of a duplicate slug).
+  function readScalar(text, key) {
+    const { lines } = splitText(text);
+    const range = frontmatterRange(lines);
+    if (!range) return null;
+    const at = fieldSpan(lines, range[0], range[1], key);
+    if (!at || at.value === "") return null;
+    const v = stripQuotes(at.value);
+    return v === "" || v === "null" || v === "~" ? null : v;
+  }
+
   function readList(text, key) {
     const { lines } = splitText(text);
     const range = frontmatterRange(lines);
@@ -422,6 +435,7 @@
     frontmatterRange,
     replaceBody,
     readList,
+    readScalar,
     readBody,
     refKey,
     itemKey,
