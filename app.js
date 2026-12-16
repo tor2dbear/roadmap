@@ -9743,6 +9743,14 @@
       fm.push("---", "");
       return fm.join("\n") + "\n" + (it.body || "");
     }
+    // Every file seeded now, from the board as it loaded — not on its first read. Seeded
+    // lazily, a puck's file was built from the item at the moment of the first request,
+    // and a body save sets `item.body` before it reads: the "file" then already held the
+    // new text, and the save's check that the file still says what the editor opened
+    // with refused it as a conflict nobody caused.
+    DATA.items.forEach(function (it) {
+      if (it.sourcePath) files[it.repo + ":" + it.sourcePath] = seed(it.repo, it.sourcePath);
+    });
     window.fetch = function (url, opts) {
       var u = String(url && url.url ? url.url : url);
       if (u.indexOf("https://api.github.com/") !== 0) return real(url, opts);

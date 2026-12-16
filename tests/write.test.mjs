@@ -181,4 +181,21 @@ export async function run({ open }) {
     eq(await updated(), idag, "men efter en brödtext som landade är det dagens datum, också när nästa etikett faller");
     await open.closeAll();
   }
+
+  group("demots första brödtextändring sparas");
+  {
+    // The demo's stand-in for GitHub built a puck's file on its first read, from the
+    // board's item — which a body save had already set to the new text. The conflict
+    // check then saw the "file" already changed and refused the demo's very first save.
+    const demo = (d) => { d.config = Object.assign({}, d.config, { demo: true }); return d; };
+    const p = await open("#alpha/a-now", { data: demo });
+    await p.locator(".body-edit").click();
+    await p.waitForSelector(".body-editor");
+    await p.locator(".body-editor").fill("Ny text i demot.");
+    await p.locator(".body-edit-actions .primary").click();
+    await p.waitForFunction(() => /✓|✗/.test((document.querySelector(".toast") || {}).textContent || ""), null, { timeout: 10000 }).catch(() => {});
+    const sagt = await p.evaluate(() => (document.querySelector(".toast") || {}).textContent || "");
+    ok(/✓/.test(sagt) && !/changed/.test(sagt), `sparad, ingen konflikt: ${sagt}`);
+    await open.closeAll();
+  }
 }
