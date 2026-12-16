@@ -418,6 +418,9 @@ export async function run({ open }) {
     const gh = githubStub();
     const data = (d) => {
       const f = d.items.find((i) => i.slug === "a-parent");
+      // On a branch of its own: the folder file that takes over lives there too.
+      d.sources.find((s) => s.repo === "acme/alpha").branch = "main";
+      f.sourceUrl = "https://github.com/acme/alpha/blob/release/v2/roadmap/a-parent.md";
       Object.assign(f, { shadowed: ["roadmap/a-parent/README.md"], signals: [{ type: "slug-duplicate" }],
         updated: new Date().toISOString().slice(0, 10) }); // fresh: no `stale` to muddy the flags
       return d;
@@ -433,10 +436,11 @@ export async function run({ open }) {
     const läge = await p.evaluate(() => {
       const by = (s) => window.__ROADMAP__.items.find((i) => i.slug === s);
       const f = by("a-parent");
-      return { total: window.__ROADMAP__.total, kvar: !!f, path: f && f.sourcePath, flaggor: f && f.signals.map((g) => g.type),
+      return { total: window.__ROADMAP__.total, kvar: !!f, path: f && f.sourcePath, url: f && f.sourceUrl, flaggor: f && f.signals.map((g) => g.type),
         barn: by("b-member").parentRef };
     });
-    eq(läge, { total: före, kvar: true, path: "roadmap/a-parent/README.md", flaggor: [], barn: "alpha/a-parent" },
+    eq(läge, { total: före, kvar: true, path: "roadmap/a-parent/README.md",
+      url: "https://github.com/acme/alpha/blob/release/v2/roadmap/a-parent/README.md", flaggor: [], barn: "alpha/a-parent" },
       "mappen tar över, och inget som pekade på pucken tappar den");
     await open.closeAll();
   }

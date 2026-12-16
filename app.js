@@ -11223,6 +11223,10 @@
         // harvest, so the puck stays — with the file that is left — and nothing that
         // pointed at it is orphaned.
         if ((item.shadowed || []).length) {
+          // The URL moves with the path, on the same branch: `branchOf` reads the branch
+          // off a URL that ends in the path, and the old one names the deleted file.
+          var oldTail = "/" + item.sourcePath, url = item.sourceUrl || "";
+          if (url.slice(-oldTail.length) === oldTail) item.sourceUrl = url.slice(0, -oldTail.length) + "/" + item.shadowed[0];
           item.sourcePath = item.shadowed[0];
           item.shadowed = item.shadowed.slice(1);
           if (!item.shadowed.length) item.signals = (item.signals || []).filter(function (g) { return g.type !== "slug-duplicate"; });
