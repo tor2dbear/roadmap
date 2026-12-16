@@ -18,7 +18,13 @@ async function addLabel(p, tag) {
   await p.waitForSelector(".token-input", { state: "visible" });
   await p.locator(".token-input").fill(tag);
   await p.keyboard.press("Enter");
-  if (await p.locator(".token-input").count()) await p.locator(".token-input").press("Escape", { timeout: 2000 }).catch(() => {});
+  // Close the picker if it is still open — checked and pressed in one step inside the page.
+  // Checked from here, a failed write could re-render the puck between the check and the
+  // key, and the Escape then landed on the page and closed the puck itself.
+  await p.evaluate(() => {
+    const i = document.querySelector(".token-input");
+    if (i) i.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
   await p.waitForSelector(".token-input", { state: "detached" });
 }
 // Wait until the stub has seen `n` requests to a file, or give up after `ms`.
