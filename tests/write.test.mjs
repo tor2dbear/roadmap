@@ -451,4 +451,29 @@ export async function run({ open }) {
       "och den går inte att redigera förrän skörden läst filen som finns kvar");
     await open.closeAll();
   }
+
+  group("en ändring i kö skrivs inte till filen som tar över");
+  {
+    // writePuckNow reads the puck's path when it starts. A delete that finished while a
+    // second label edit waited behind the first moved the path to the surviving folder
+    // file, and the queued edit — made on the deleted file — was written there.
+    // A label commit takes two seconds; everything else answers at once. The delete is done
+    // long before the first label lands, and the second label's write starts after it.
+    const gh = githubStub({ delay: (req) => (req.method() === "PUT" ? 2000 : 50) });
+    const data = (d) => {
+      Object.assign(d.items.find((i) => i.slug === "a-parent"), { tags: ["ui"], shadowed: ["roadmap/a-parent/README.md"], signals: [{ type: "slug-duplicate" }] });
+      return d;
+    };
+    const p = await open("#alpha/a-parent", { token: true, github: gh.handler, data });
+    p.on("dialog", (dlg) => dlg.accept());
+    await addLabel(p, "ett");
+    await addLabel(p, "två");
+    await p.locator("[aria-label='More actions']:visible").first().click();
+    await p.locator(":is(button, [role=menuitem], li):visible", { hasText: /^Delete/ }).last().click();
+    await untilFileRequests(gh, 6, 20000);
+    await p.waitForTimeout(1500);
+    // The log, not `writes`: a PUT is logged when it arrives, before the stub's delay.
+    eq(gh.log.filter((l) => /^PUT .*README\.md$/.test(l)), [], "ingen skrivning hamnar i README.md");
+    await open.closeAll();
+  }
 }

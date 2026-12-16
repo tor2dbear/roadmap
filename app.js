@@ -10015,6 +10015,11 @@
     return run;
   }
   function writePuckNow(item, message, edit) {
+    // Queued before a delete promoted another file to this puck: the edit was meant for the
+    // deleted file, and must not land in the one that is left.
+    if (awaitingFile[item.id]) {
+      return Promise.reject(new Error(item.sourcePath + " takes over at the next sync — nothing was saved until then"));
+    }
     var token = ghToken();
     var api = "https://api.github.com/repos/" + item.repo + "/contents/" + item.sourcePath.split("/").map(encodeURIComponent).join("/");
     var branch = branchOf(item);
@@ -11217,7 +11222,11 @@
     if (!window.confirm("Delete “" + item.title + "”?\n\nThis removes " + item.sourcePath + " from " + item.repoName +
       ". Git history keeps it, but it leaves the board. For “won’t do, keep the record”, set status to Cancelled instead.")) return;
     toast("Deleting…");
-    commitDelete(item)
+    // In line with the puck's writes: an edit queued before the delete lands on the file it
+    // was made on, and one queued after it is refused rather than redirected.
+    var del = (writeChains[item.id] || Promise.resolve()).catch(function () {}).then(function () { return commitDelete(item); });
+    writeChains[item.id] = del;
+    del
       .then(function () {
         // Ur parenten först, sen ur listan: annars stod föräldern kvar med ett barn
         // som inte finns, fel `progress` och en `rollup-open`-varning om delar som

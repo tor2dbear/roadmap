@@ -173,7 +173,9 @@ export function githubStub(opts = {}) {
     async handler(route) {
       const req = route.request();
       log.push(req.method() + " " + new URL(req.url()).pathname + new URL(req.url()).search);
-      if (opts.delay) await new Promise((r) => setTimeout(r, opts.delay));
+      // `delay` holds every answer that long; a function decides per request.
+      const wait = typeof opts.delay === "function" ? opts.delay(req) : opts.delay;
+      if (wait) await new Promise((r) => setTimeout(r, wait));
       if (req.method() === "PUT") {
         const b = JSON.parse(req.postData() || "{}");
         writes.push({
