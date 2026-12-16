@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
+import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { group, eq, ok } from "./assert.mjs";
 
@@ -33,24 +34,30 @@ const puck = (o) => {
 // A repo on disk plus the config that points the harvester at it, then the script
 // itself. `ROADMAP_ROOT` keeps every written file inside the temp dir, so the run
 // cannot touch this checkout's own `data/`.
-async function harvest(pucks, prev) {
+async function harvest(pucks, prev, opts = {}) {
   const dir = await mkdtemp(join(tmpdir(), "roadmap-harvest-"));
   const repo = join(dir, "local", "demo");
   await mkdir(join(repo, "roadmap"), { recursive: true });
   await mkdir(join(dir, "root", "data"), { recursive: true });
-  for (const p of pucks) await writeFile(join(repo, "roadmap", p.slug + ".md"), puck(p));
+  for (const p of pucks) {
+    // `folder: true` writes the other legal spelling, roadmap/<slug>/README.md.
+    if (p.folder) {
+      await mkdir(join(repo, "roadmap", p.slug), { recursive: true });
+      await writeFile(join(repo, "roadmap", p.slug, "README.md"), puck(p));
+    } else await writeFile(join(repo, "roadmap", p.slug + ".md"), puck(p));
+  }
   await writeFile(join(dir, "root", "sources.json"), JSON.stringify({
     defaultBranch: "main",
     sources: [{ repo: "acme/demo", name: "Demo", color: "#4a8580", adapter: "pucks", path: "roadmap" }]
       // A second, empty source, only when a previous run is given: the guard under
       // test is about *one* source going quiet while the others still answer.
-      .concat(prev ? [{ repo: "acme/tyst", name: "Tyst", color: "#806040", adapter: "pucks", path: "roadmap" }] : []),
+      .concat(prev ? [{ repo: "acme/tyst", name: "Tyst", color: "#806040", adapter: opts.tystAdapter || "pucks", path: "roadmap" }] : []),
   }));
   if (prev) await mkdir(join(dir, "local", "tyst", "roadmap"), { recursive: true });
   await writeFile(join(dir, "root", "board.config.json"), JSON.stringify({ title: "T" }));
-  if (prev) await writeFile(join(dir, "root", "data", "roadmap.json"), JSON.stringify(prev));
+  if (prev && opts.prevOnDisk !== false) await writeFile(join(dir, "root", "data", "roadmap.json"), JSON.stringify(prev));
   await exec("node", [join(ROOT, "scripts", "harvest.mjs")], {
-    env: { ...process.env, ROADMAP_ROOT: join(dir, "root"), ROADMAP_LOCAL_ROOT: join(dir, "local") },
+    env: { ...process.env, ROADMAP_ROOT: join(dir, "root"), ROADMAP_LOCAL_ROOT: join(dir, "local"), ...(opts.env || {}) },
   });
   const data = JSON.parse(await readFile(join(dir, "root", "data", "roadmap.json"), "utf8"));
   await rm(dir, { recursive: true, force: true });
@@ -182,5 +189,59 @@ export async function run() {
     const loop = (x) => (by[x].signals || []).some((g) => g.type === "dependency-cycle");
     eq(["a", "b", "c"].filter(loop), ["a", "b", "c"], "alla tre i loopen flaggas");
     ok(!loop("fri"), "men den som bara väntar på loopen är inte med i den");
+  }
+
+  group("en slugg som två filer gör anspråk på");
+  {
+    // `foo.md` and `foo/README.md` both spell `foo`. The reader took whichever the
+    // listing gave first, so a puck depending on it could flip between ready and blocked.
+    const by = await harvest([
+      { slug: "foo", status: "done", title: "platt" },
+      { slug: "foo", status: "next", title: "mapp", folder: true },
+      { slug: "ui", depends: ["foo"] },
+    ]);
+    eq(by.foo.title, "platt", "den platta filen är pucken, varje gång");
+    ok((by.foo.signals || []).some((g) => g.type === "slug-duplicate"), "och den säger att en annan fil gör anspråk på samma slugg");
+    eq(by.foo.shadowed, ["roadmap/foo/README.md"], "och vilken");
+    eq(by.ui.blockedBy, [], "så beroendet läses mot den platta, som är klar");
+  }
+
+  group("förra skörden läses från den publicerade tavlan när den finns");
+  {
+    // The committed data/ is a snapshot from August, so sources added since were never
+    // covered by the quiet-source check. With ROADMAP_PREVIOUS_URL the live payload is
+    // what "last time" means.
+    const live = { generatedAt: "2026-12-15T05:00:00.000Z", sources: [{ repo: "acme/tyst", count: 4 }], items: [] };
+    const server = createServer((req, res) => {
+      if (req.url === "/data/roadmap.json") { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify(live)); }
+      else { res.writeHead(404); res.end(); }
+    });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const tom = { sources: [{ repo: "acme/tyst", count: 0 }], items: [] }; // on disk: says nothing
+    const via = await harvest([{ slug: "kvar" }], tom, { env: { ROADMAP_PREVIOUS_URL: base + "/data/roadmap.json" } });
+    ok(/no pucks/.test((via.sources.find((s) => s.repo === "acme/tyst") || {}).error || ""),
+      "en källa som den publicerade tavlan hade puckar från, och som nu är tom, flaggas");
+    // And the flag outlives the deploy that raised it: that deploy served the source at
+    // 0, so without the carried count the next run had nothing to compare against.
+    const flaggad = via.sources.find((s) => s.repo === "acme/tyst");
+    live.sources = [flaggad];
+    const nästa = await harvest([{ slug: "kvar" }], tom, { env: { ROADMAP_PREVIOUS_URL: base + "/data/roadmap.json" } });
+    ok(/no pucks/.test((nästa.sources.find((s) => s.repo === "acme/tyst") || {}).error || ""),
+      `och flaggan står kvar nästa timme, när tavlan redan visar källan som tom: ${JSON.stringify(flaggad)}`);
+    // A run where the source threw keeps the count too, so a clean zero after it is
+    // still compared with what the source once had. Found by Codex on #76.
+    const kastar = await harvest([{ slug: "kvar" }], tom, { tystAdapter: "finns-inte", env: { ROADMAP_PREVIOUS_URL: base + "/data/roadmap.json" } });
+    const kastade = kastar.sources.find((s) => s.repo === "acme/tyst");
+    ok(kastade.error && !/no pucks/.test(kastade.error) && kastade.lastSeen === 4,
+      `en källa som kastar behåller sitt eget fel och bär antalet vidare: ${JSON.stringify(kastade)}`);
+    live.sources = [kastade];
+    const sedan = await harvest([{ slug: "kvar" }], tom, { env: { ROADMAP_PREVIOUS_URL: base + "/data/roadmap.json" } });
+    ok(/no pucks/.test((sedan.sources.find((s) => s.repo === "acme/tyst") || {}).error || ""),
+      "och en tyst nolla efteråt flaggas fortfarande");
+    const fel = await harvest([{ slug: "kvar" }], tom, { env: { ROADMAP_PREVIOUS_URL: base + "/saknas.json" } });
+    ok(fel.kvar && !(fel.sources.find((s) => s.repo === "acme/tyst") || {}).error,
+      "och när den inte går att läsa faller skörden tillbaka på filen, utan att stanna");
+    server.close();
   }
 }
