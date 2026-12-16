@@ -8,12 +8,17 @@ const trigger = (page, text) => page.locator(".prop-trigger", { hasText: text })
 
 // Add one label through the board's own picker, waiting on the surface rather than on
 // a time — a loaded machine made fixed waits miss the field.
+//
+// Escape only while the picker is still open: with no surface open, Escape closes the puck
+// page itself, and on a slow runner a refresh can close the picker first — the next click
+// then waited thirty seconds for a button on a page that was no longer shown.
 async function addLabel(p, tag) {
-  await p.locator(".issue-editbtn", { hasText: /^Edit$/ }).first().click();
+  await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+  await p.locator(".issue-editbtn:visible", { hasText: /^Edit$/ }).first().click();
   await p.waitForSelector(".token-input", { state: "visible" });
   await p.locator(".token-input").fill(tag);
   await p.keyboard.press("Enter");
-  await p.keyboard.press("Escape");
+  if (await p.locator(".token-input").count()) await p.locator(".token-input").press("Escape", { timeout: 2000 }).catch(() => {});
   await p.waitForSelector(".token-input", { state: "detached" });
 }
 // Wait until the stub has seen `n` requests to a file, or give up after `ms`.
