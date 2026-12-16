@@ -244,4 +244,13 @@ export async function run() {
       "och när den inte går att läsa faller skörden tillbaka på filen, utan att stanna");
     server.close();
   }
+
+  group("varje källa säger var dess puckar bor");
+  {
+    // The board creates a puck from this; it used to guess the directory from the repo's
+    // first puck, and a folder puck first sent new files where nothing reads them.
+    const by = await harvest([{ slug: "x" }]);
+    const källa = by.sources.find((s) => s.repo === "acme/demo") || {};
+    eq([källa.path, källa.branch], ["roadmap", "main"], "mapp och gren följer med i payloaden");
+  }
 }

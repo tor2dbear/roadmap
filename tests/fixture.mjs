@@ -172,17 +172,21 @@ export function githubStub(opts = {}) {
     log,
     async handler(route) {
       const req = route.request();
-      log.push(req.method() + " " + new URL(req.url()).pathname);
+      log.push(req.method() + " " + new URL(req.url()).pathname + new URL(req.url()).search);
       if (opts.delay) await new Promise((r) => setTimeout(r, opts.delay));
       if (req.method() === "PUT") {
         const b = JSON.parse(req.postData() || "{}");
         writes.push({
-          path: new URL(req.url()).pathname.replace(/^\/repos\//, "").replace("/contents/", ":"),
+          path: decodeURIComponent(new URL(req.url()).pathname.replace(/^\/repos\//, "").replace("/contents/", ":")),
+          branch: b.branch || "",
           content: b.content ? Buffer.from(b.content, "base64").toString("utf8") : "",
           message: b.message || "",
         });
         // `failIf` fails only the writes whose commit message it accepts, with a 409 — a
         // conflict, which leaves the repo writable, so a later write can still land.
+        // `createReply` answers a create (a PUT without a sha) with the status and message
+        // GitHub would, for the error paths of creating a puck.
+        if (opts.createReply && !b.sha) return route.fulfill({ status: opts.createReply.status, contentType: "application/json", body: JSON.stringify({ message: opts.createReply.message }) });
         if (opts.failIf && opts.failIf(b.message || "")) return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ message: "Conflict" }) });
         if (failWrites) return route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ message: "Forbidden" }) });
         return route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify({ content: { sha: "sha" } }) });
