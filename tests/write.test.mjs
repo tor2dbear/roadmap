@@ -499,4 +499,35 @@ export async function run({ open }) {
       "bara filen som bekräftades tas bort");
     await open.closeAll();
   }
+
+  group("varje issue-länk minns sitt eget tillstånd");
+  {
+    // A created issue (#42, open) being linked, and #43 chosen before that write landed:
+    // the first write recorded `issueState` as it stood by then — the second edit's null —
+    // so when #43 failed, #42 came back without its `open`, and a done puck lost
+    // `issue-open` until the harvest.
+    const gh = githubStub({
+      issue: 42,
+      failIf: (m) => /issue #43/.test(m),
+      delay: (req) => (req.method() === "PUT" ? 1500 : 50),
+    });
+    const p = await open("#alpha/a-done", { token: true, github: gh.handler });
+    p.on("dialog", (dlg) => dlg.accept());
+    await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+    await p.locator("button:visible", { hasText: /^Link issue$/ }).first().click();
+    await p.locator(":is(button, .row):visible", { hasText: /New issue in/ }).first().click();
+    await p.waitForFunction(() => (window.__ROADMAP__.items.find((i) => i.slug === "a-done") || {}).issue === 42);
+    await p.locator(".issue-link ~ .issue-editbtn:visible").first().click();
+    await p.waitForSelector(".fp-search", { state: "visible" });
+    await p.locator(".fp-search").fill("43");
+    await p.keyboard.press("Enter");
+    await untilFileRequests(gh, 4, 20000);
+    await p.waitForTimeout(2500);
+    const läge = await p.evaluate(() => {
+      const it = window.__ROADMAP__.items.find((i) => i.slug === "a-done");
+      return { issue: it.issue, state: it.issueState, flaggor: it.signals.map((g) => g.type) };
+    });
+    eq(läge, { issue: 42, state: "open", flaggor: ["issue-open"] }, "#43 rullas tillbaka till #42, öppet, med sin flagga");
+    await open.closeAll();
+  }
 }

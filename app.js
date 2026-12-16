@@ -11153,11 +11153,12 @@
     // Another issue's state is not this one's: unknown until the harvest reconciles it,
     // or `issue-closed` would follow the old issue onto the new number.
     item.issueState = number == null ? null : state || null;
+    var setState = item.issueState; // this edit's own: a later link replaces item.issueState
     item.updated = today();
     rederive(item); renderBoard(); reopenIfOpen(item);
     toast("Saving…");
     commitIssue(item, number)
-      .then(function () { editWritten(edit, { issue: number, state: item.issueState }); toast(number ? "✓ Linked issue #" + number + " — live in ~1 min" : "✓ Unlinked — live in ~1 min"); })
+      .then(function () { editWritten(edit, { issue: number, state: setState }); toast(number ? "✓ Linked issue #" + number + " — live in ~1 min" : "✓ Unlinked — live in ~1 min"); })
       .catch(function (err) {
         var was = editFailed(edit);
         if (was) { item.issue = was.value.issue; item.issueState = was.value.state; item.updated = was.updated; }
