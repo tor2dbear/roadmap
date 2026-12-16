@@ -423,17 +423,21 @@ async function main() {
   // meaning nobody asked for here.
   const served = await previousPayload();
   for (const s of sources) {
-    if (s.count > 0 || s.error) continue;
+    if (s.count > 0) continue;
     const before = served && (served.sources || []).find((p) => p.repo === s.repo);
     // `lastSeen` carries the count across deploys. Against the live payload the flag
     // would otherwise last one hour: the run that raises it still deploys the board
     // without the source, so the next run sees a count of 0 and has nothing to compare.
     const had = before ? Number(before.count) || Number(before.lastSeen) || 0 : 0;
+    // A source that threw keeps its own error, but carries the count too: dropped on
+    // that run, a later clean zero (a 500, then a 404) would have nothing to compare with.
     if (had > 0) {
       s.lastSeen = had;
-      s.error = `returned no pucks, but had ${had} before — ` +
-        "unreachable, or its roadmap was emptied on purpose";
-      console.error(`  ⚠ ${s.repo}: ${s.error}`);
+      if (!s.error) {
+        s.error = `returned no pucks, but had ${had} before — ` +
+          "unreachable, or its roadmap was emptied on purpose";
+        console.error(`  ⚠ ${s.repo}: ${s.error}`);
+      }
     }
   }
 

@@ -51,7 +51,7 @@ async function harvest(pucks, prev, opts = {}) {
     sources: [{ repo: "acme/demo", name: "Demo", color: "#4a8580", adapter: "pucks", path: "roadmap" }]
       // A second, empty source, only when a previous run is given: the guard under
       // test is about *one* source going quiet while the others still answer.
-      .concat(prev ? [{ repo: "acme/tyst", name: "Tyst", color: "#806040", adapter: "pucks", path: "roadmap" }] : []),
+      .concat(prev ? [{ repo: "acme/tyst", name: "Tyst", color: "#806040", adapter: opts.tystAdapter || "pucks", path: "roadmap" }] : []),
   }));
   if (prev) await mkdir(join(dir, "local", "tyst", "roadmap"), { recursive: true });
   await writeFile(join(dir, "root", "board.config.json"), JSON.stringify({ title: "T" }));
@@ -229,6 +229,16 @@ export async function run() {
     const nästa = await harvest([{ slug: "kvar" }], tom, { env: { ROADMAP_PREVIOUS_URL: base + "/data/roadmap.json" } });
     ok(/no pucks/.test((nästa.sources.find((s) => s.repo === "acme/tyst") || {}).error || ""),
       `och flaggan står kvar nästa timme, när tavlan redan visar källan som tom: ${JSON.stringify(flaggad)}`);
+    // A run where the source threw keeps the count too, so a clean zero after it is
+    // still compared with what the source once had. Found by Codex on #76.
+    const kastar = await harvest([{ slug: "kvar" }], tom, { tystAdapter: "finns-inte", env: { ROADMAP_PREVIOUS_URL: base + "/data/roadmap.json" } });
+    const kastade = kastar.sources.find((s) => s.repo === "acme/tyst");
+    ok(kastade.error && !/no pucks/.test(kastade.error) && kastade.lastSeen === 4,
+      `en källa som kastar behåller sitt eget fel och bär antalet vidare: ${JSON.stringify(kastade)}`);
+    live.sources = [kastade];
+    const sedan = await harvest([{ slug: "kvar" }], tom, { env: { ROADMAP_PREVIOUS_URL: base + "/data/roadmap.json" } });
+    ok(/no pucks/.test((sedan.sources.find((s) => s.repo === "acme/tyst") || {}).error || ""),
+      "och en tyst nolla efteråt flaggas fortfarande");
     const fel = await harvest([{ slug: "kvar" }], tom, { env: { ROADMAP_PREVIOUS_URL: base + "/saknas.json" } });
     ok(fel.kvar && !(fel.sources.find((s) => s.repo === "acme/tyst") || {}).error,
       "och när den inte går att läsa faller skörden tillbaka på filen, utan att stanna");
