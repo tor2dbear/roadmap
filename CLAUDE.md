@@ -64,6 +64,14 @@ mirror run deletes.
 - **`tor2dbear/etapp-site`** — the shop window: landing page plus a live demo on
   fictional data. Deploys to `etapp.tor2dbear.com`.
 
+**The mirror refuses to overwrite work.** In September a nine-PR codebase review was merged
+straight into `etapp`, and the next mirror run deleted it (it came back as #66–#73). So
+before the rsync, `scripts/check-mirror.mjs` finds the last mirror commit and stops the run
+if a file changed in the product since then would be changed again by this export — the
+work it would destroy, judged by content, so a revert or work already moved here passes by
+itself. The product's own harvest, workflows and instance config are not counted. The demo
+refresh runs regardless. `overwrite_product` on a manual run discards the work on purpose.
+
 `.github/workflows/sync-product.yml` drives both code arrows on a push to `main`
 that touches the tool: an rsync to `etapp` (personal config swapped for generic
 examples), then `app.js` / `format.js` / `styles.css` / `index.html` / `fonts/` copied into
