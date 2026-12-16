@@ -338,6 +338,29 @@
     return bom + head.concat([""], body, [""]).join(nl);
   }
 
+  // What a file says now, read with the same fences the writers use. The board edits
+  // lists and bodies against these — not against the harvest it is showing, which can be
+  // an hour behind the file.
+  function readList(text, key) {
+    const { lines } = splitText(text);
+    const range = frontmatterRange(lines);
+    if (!range) return null;
+    const at = fieldSpan(lines, range[0], range[1], key);
+    if (!at) return [];
+    if (at.value !== "") return parseList(at.value);
+    return lines.slice(at.index + 1, at.index + at.count)
+      .filter((l) => /^\s*-\s+/.test(l))
+      .map((l) => stripQuotes(stripComment(l.replace(/^\s*-\s+/, ""))))
+      .filter((v) => v !== "");
+  }
+  // The body as the harvester reads it: everything after the closing fence, trimmed.
+  function readBody(text) {
+    const { lines } = splitText(text);
+    const range = frontmatterRange(lines);
+    if (!range) return null;
+    return lines.slice(range[1] + 1).join("\n").trim();
+  }
+
   // ── references between pucks ──────────────────────────────────────────────────
   // `depends:` and `parent:` both name another puck, and they name it the same way: a
   // bare slug means "in my own repo", `owner/repo#slug` names one anywhere on the board.
@@ -393,6 +416,8 @@
     splitText,
     frontmatterRange,
     replaceBody,
+    readList,
+    readBody,
     refKey,
     itemKey,
     refFor,

@@ -160,11 +160,20 @@ export function githubStub(opts = {}) {
   // `failWrites` rejects every PUT, which is the only way to see the rollback half of
   // an optimistic edit — the half a passing write never exercises.
   const failWrites = !!opts.failWrites;
+  // `extra` adds frontmatter lines to the file the GET serves — what the repo says now,
+  // which a write has to start from rather than from the board's older copy. `missing`
+  // answers every file read with 404: the puck moved or was removed since the harvest.
+  // `log` records each request in order, so a test can ask which one came first.
+  const extra = opts.extra || "";
+  const log = [];
   const ok = (body) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
   return {
     writes,
-    handler(route) {
+    log,
+    async handler(route) {
       const req = route.request();
+      log.push(req.method() + " " + new URL(req.url()).pathname);
+      if (opts.delay) await new Promise((r) => setTimeout(r, opts.delay));
       if (req.method() === "PUT") {
         const b = JSON.parse(req.postData() || "{}");
         writes.push({
@@ -177,8 +186,12 @@ export function githubStub(opts = {}) {
       }
       // A field edit reads the file before it writes it, and commits against *that*
       // read's sha — so a GET has to answer with something parseable.
+      // `body` sets what that file says below its frontmatter: a body edit is refused when
+      // the file's body is not the one the editor opened with, so a test that saves a body
+      // has to serve the file the board is showing.
       if (req.url().includes("/contents/")) {
-        const md = "---\ntitle: Placeholder\nstatus: now\nupdated: 2026-08-20\n---\n\nBody\n";
+        if (opts.missing) return route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ message: "Not Found" }) });
+        const md = "---\ntitle: Placeholder\nstatus: now\n" + extra + "updated: 2026-08-20\n---\n\n" + (opts.body != null ? opts.body : "Body") + "\n";
         return route.fulfill(ok({ sha: "sha", content: Buffer.from(md).toString("base64") }));
       }
       const m = /\/repos\/([^/]+\/[^/?]+)/.exec(req.url());

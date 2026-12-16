@@ -565,8 +565,8 @@ export async function run({ open }) {
     // *befintlig* flerradig kropp och spara den orörd — så det är vad som mäts nu,
     // genom commiten. Ett påstående om utfallet överlever ett byte av mekanism; ett
     // påstående om mekanismen gör det inte.
-    const gh = githubStub();
     const kropp = "## Goal\nFörsta stycket.\n\n- Punkt\n  - Under, med två inledande blanksteg\n\n## Research\nSista stycket.";
+    const gh = githubStub({ body: kropp });
     const data = (d) => { d.items.find((i) => i.slug === "a-now").body = kropp; return d; };
     const p = await open("#alpha/a-now", { token: true, github: gh.handler, data });
     await p.locator(".body-edit").click();

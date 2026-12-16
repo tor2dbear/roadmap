@@ -9063,13 +9063,21 @@
   function commitViews(repo, views, message) {
     var token = ghToken();
     var api = "https://api.github.com/repos/" + repo + "/contents/board.config.json";
-    var errItem = { repo: repo, repoName: repo };
+    var errItem = { repo: repo, repoName: repo, sourcePath: "board.config.json" };
     var headers = { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" };
-    return fetch(api, { headers: headers })
-      .then(function (r) { assertOk(r, errItem); return r.json(); })
+    return fetch(api, { headers: headers, cache: "no-store" })
+      .then(function (r) { assertRead(r, errItem); return r.json(); })
       .then(function (info) {
-        var cfg = dict();
-        try { cfg = JSON.parse(b64decode(info.content)); } catch (e) {}
+        // A config that does not parse is refused, not replaced. Starting from an empty
+        // object here wrote back only the keys this save knows about, so one stray comma
+        // in someone's hand edit cost them every other setting the board had.
+        var cfg;
+        try { cfg = JSON.parse(b64decode(info.content)); } catch (e) {
+          throw new Error("board.config.json in " + repo + " is not valid JSON — fix it by hand first; nothing was saved");
+        }
+        if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) {
+          throw new Error("board.config.json in " + repo + " is not an object — nothing was saved");
+        }
         if (views.length) cfg.views = views; else delete cfg.views;
         var out = JSON.stringify(cfg, null, 2) + "\n";
         return fetch(api, {
@@ -9078,7 +9086,7 @@
           body: JSON.stringify({ message: message, content: b64encode(out), sha: info.sha }),
         });
       })
-      .then(function (r) { assertOk(r, errItem); });
+      .then(function (r) { assertWrite(r, errItem); });
   }
 
   // ── Sync now: ask CI for a fresher harvest, from the board ──────────────────
@@ -9896,7 +9904,7 @@
     return DATA.items.some(function (it) { return it.repo === repo && it.native; });
   }
   function noteWriteError(item, err) {
-    if (err && (err.status === 403 || err.status === 404)) readOnlyRepos.add(item.repo);
+    if (err && err.phase === "write" && (err.status === 403 || err.status === 404)) readOnlyRepos.add(item.repo);
   }
   function loadWritableRepos() {
     var token = ghToken();
@@ -9917,15 +9925,89 @@
     });
   }
 
-  // Turn a failed read/write response into a clear, actionable error that also
-  // carries the status so callers can mark the repo read-only.
-  function assertOk(r, item) {
+  // Turn a failed response into an error that says what happened, and carries the status.
+  //
+  // Reading and writing fail for different reasons, and they used to share one message:
+  // every 404 said "No write access" and marked the whole repo read-only for the session.
+  // But a 404 on the *read* is the file not being where the harvest said — moved, renamed
+  // or deleted since, or a puck whose create has not landed yet — and taking every edit
+  // control away from the repo for that was wrong twice over. Only the write says
+  // whether the token may write (GitHub answers 404 rather than 403 for a private repo
+  // it will not show you), so only the write's 403/404 marks the repo read-only.
+  function assertRead(r, item) {
+    if (r.ok) return;
+    var e = new Error(r.status === 404
+      ? item.sourcePath + " is no longer in " + item.repoName + " — it was moved or removed since the last sync"
+      : r.status === 403
+        ? "No access to " + item.repoName + " — check your token"
+        : "couldn’t read the puck (" + r.status + ")");
+    e.status = r.status;
+    e.phase = "read";
+    throw e;
+  }
+  function assertWrite(r, item) {
     if (r.ok) return;
     var e = new Error(r.status === 403 || r.status === 404
       ? "No write access to " + item.repoName + " — your token needs Contents: write on that repo"
-      : "write failed (" + r.status + ")");
+      : r.status === 409 || r.status === 422
+        ? "The puck changed in " + item.repoName + " while saving — nothing was written; try again"
+        : "write failed (" + r.status + ")");
     e.status = r.status;
+    e.phase = "write";
     throw e;
+  }
+
+  // Every edit of an existing puck: read the file as it is now, change it, write it back
+  // against the sha that was read. One place, so every write reads the same way.
+  //
+  // `cache: "no-store"` on the read. GitHub's API answers `Cache-Control: private,
+  // max-age=60`, and the write goes to a different URL than the read (no `?ref=`), so
+  // nothing invalidated it: a second edit within a minute could read the pre-edit file
+  // and its old sha from the browser's cache and fail on a stale sha.
+  //
+  // `edit(text)` returns the new text; `updated` is bumped here, for every write alike.
+  //
+  // One write at a time per puck. Two quick edits to the same puck both read the same sha
+  // and the second was refused — or, the other way round, a failing first write rolled
+  // the board back past the second. Chained, each write reads what the one before it left.
+  var writeChains = dict();
+  function writePuck(item, message, edit) {
+    var before = writeChains[item.id] || Promise.resolve();
+    var run = before.catch(function () {}).then(function () { return writePuckNow(item, message, edit); });
+    writeChains[item.id] = run;
+    return run;
+  }
+  function writePuckNow(item, message, edit) {
+    var token = ghToken();
+    var api = "https://api.github.com/repos/" + item.repo + "/contents/" + item.sourcePath.split("/").map(encodeURIComponent).join("/");
+    var branch = branchOf(item);
+    var headers = { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" };
+    return fetch(api + "?ref=" + encodeURIComponent(branch), { headers: headers, cache: "no-store" })
+      .then(function (r) { assertRead(r, item); return r.json(); })
+      .then(function (info) {
+        var out = editFrontmatter(edit(b64decode(info.content)), "updated", today());
+        return fetch(api, {
+          method: "PUT",
+          headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+          body: JSON.stringify({ message: message, content: b64encode(out), sha: info.sha, branch: branch }),
+        });
+      })
+      .then(function (r) { assertWrite(r, item); });
+  }
+
+  // A list edit as a change, applied to the list the file holds now: what the user added
+  // to what the board showed (`before` → `after`) is added, what they removed is removed,
+  // and everything else in the file stays — including entries committed since the
+  // harvest the board was showing. `key` says when two spellings are the same entry.
+  function applyListChange(current, before, after, key) {
+    var k = function (xs) { return xs.map(key); };
+    var bk = k(before), ak = k(after);
+    var removed = bk.filter(function (x) { return ak.indexOf(x) === -1; });
+    var out = (current || []).filter(function (x) { return removed.indexOf(key(x)) === -1; });
+    after.forEach(function (x) {
+      if (bk.indexOf(key(x)) === -1 && out.map(key).indexOf(key(x)) === -1) out.push(x);
+    });
+    return out;
   }
 
   // How a value is spelled in a puck — quoting, list separators, which lines a field
@@ -9976,52 +10058,24 @@
   // Dragging a card to another column *and* a position is one move, so it should be
   // one commit — two would make the history read like two decisions.
   function commitFields(item, fields, message) {
-    var token = ghToken();
-    var apiPath = item.sourcePath.split("/").map(encodeURIComponent).join("/");
-    var api = "https://api.github.com/repos/" + item.repo + "/contents/" + apiPath;
-    var branch = branchOf(item);
-    var headers = { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" };
-    return fetch(api + "?ref=" + encodeURIComponent(branch), { headers: headers })
-      .then(function (r) { assertOk(r, item); return r.json(); })
-      .then(function (info) {
-        var out = b64decode(info.content);
-        for (var k in fields) {
-          // The value itself, not `String(value)`: `formatValue` decides by type as
-          // well as by key, so a stringified rank arrived as text and lost the one
-          // distinction `order` has. `10.5` is a number; `"10.5"` is a string that
-          // PyYAML hands back as a string, beside integer neighbours.
-          out = fields[k] == null ? removeFrontmatter(out, k) : editFrontmatter(out, k, fields[k]);
-        }
-        out = editFrontmatter(out, "updated", today());
-        return fetch(api, {
-          method: "PUT",
-          headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-          body: JSON.stringify({ message: message, content: b64encode(out), sha: info.sha, branch: branch }),
-        });
-      })
-      .then(function (r) { assertOk(r, item); });
+    return writePuck(item, message, function (text) {
+      var out = text;
+      for (var k in fields) {
+        // The value itself, not `String(value)`: `formatValue` decides by type as
+        // well as by key, so a stringified rank arrived as text and lost the one
+        // distinction `order` has. `10.5` is a number; `"10.5"` is a string that
+        // PyYAML hands back as a string, beside integer neighbours.
+        out = fields[k] == null ? removeFrontmatter(out, k) : editFrontmatter(out, k, fields[k]);
+      }
+      return out;
+    });
   }
 
   // Commit a status change via the GitHub Contents API (read sha → PUT commit).
   function commitStatus(item, status) {
-    var token = ghToken();
-    var apiPath = item.sourcePath.split("/").map(encodeURIComponent).join("/");
-    var api = "https://api.github.com/repos/" + item.repo + "/contents/" + apiPath;
-    var branch = branchOf(item);
-    var headers = { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" };
-    return fetch(api + "?ref=" + encodeURIComponent(branch), { headers: headers })
-      .then(function (r) { assertOk(r, item); return r.json(); })
-      .then(function (info) {
-        var text = b64decode(info.content);
-        var out = editFrontmatter(text, "status", status);
-        out = editFrontmatter(out, "updated", today());
-        return fetch(api, {
-          method: "PUT",
-          headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-          body: JSON.stringify({ message: "roadmap: " + item.slug + " → " + status, content: b64encode(out), sha: info.sha, branch: branch }),
-        });
-      })
-      .then(function (r) { assertOk(r, item); });
+    return writePuck(item, "roadmap: " + item.slug + " → " + status, function (text) {
+      return editFrontmatter(text, "status", status);
+    });
   }
 
   // ── manual rank ─────────────────────────────────────────────────────────────
@@ -10074,8 +10128,10 @@
     commitFields(item, fields, "roadmap: " + item.slug + " " + label)
       .then(function () { toast("✓ Moved — live in ~1 min"); })
       .catch(function (err) {
-        item.order = prevOrder; item.updated = prevU;
-        if (keyField) item[keyField] = prevKey;
+        // Only what this write set, and only while it still holds this write's value: a
+        // later edit to the same puck may already have moved it on (see `writePuck`).
+        if (item.order === order) { item.order = prevOrder; item.updated = prevU; }
+        if (keyField && item[keyField] === fields[keyField]) item[keyField] = prevKey;
         noteWriteError(item, err);
         afterOrderEdit(item, keyField);
         toast("✗ " + err.message, true);
@@ -10157,7 +10213,7 @@
     commitStatus(item, status)
       .then(function () { toast("✓ Saved — live in ~1 min"); })
       .catch(function (err) {
-        item.status = prevS; item.updated = prevU;
+        if (item.status === status) { item.status = prevS; item.updated = prevU; }
         recountParent(item.parentRef);
         syncRollupSignals(item);
         noteWriteError(item, err);
@@ -10177,24 +10233,9 @@
 
   // Commit a priority change via the Contents API. A null level clears the field.
   function commitPriority(item, priority) {
-    var token = ghToken();
-    var apiPath = item.sourcePath.split("/").map(encodeURIComponent).join("/");
-    var api = "https://api.github.com/repos/" + item.repo + "/contents/" + apiPath;
-    var branch = branchOf(item);
-    var headers = { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" };
-    return fetch(api + "?ref=" + encodeURIComponent(branch), { headers: headers })
-      .then(function (r) { assertOk(r, item); return r.json(); })
-      .then(function (info) {
-        var text = b64decode(info.content);
-        var out = priority ? editFrontmatter(text, "priority", priority) : removeFrontmatter(text, "priority");
-        out = editFrontmatter(out, "updated", today());
-        return fetch(api, {
-          method: "PUT",
-          headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-          body: JSON.stringify({ message: "roadmap: " + item.slug + " priority " + (priority || "cleared"), content: b64encode(out), sha: info.sha, branch: branch }),
-        });
-      })
-      .then(function (r) { assertOk(r, item); });
+    return writePuck(item, "roadmap: " + item.slug + " priority " + (priority || "cleared"), function (text) {
+      return priority ? editFrontmatter(text, "priority", priority) : removeFrontmatter(text, "priority");
+    });
   }
 
   // Optimistic: flip in-memory + re-render, commit in the background, revert on failure.
@@ -10251,7 +10292,7 @@
       .then(function () { toast("✓ Saved — live in ~1 min"); })
       .catch(function (err) {
         var back = rowPlace(item);
-        item.priority = prevP; item.updated = prevU;
+        if (item.priority === priority) { item.priority = prevP; item.updated = prevU; }
         noteWriteError(item, err);
         renderBoard(); reopenIfOpen(item);
         if (back) back();
@@ -10262,23 +10303,9 @@
   // Route a puck to a discipline agent (PO-layer). Writes `agent:` to git — the
   // runner reads it. A null value clears the field (unassign). Optimistic.
   function commitAgent(item, agent) {
-    var token = ghToken();
-    var api = "https://api.github.com/repos/" + item.repo + "/contents/" + item.sourcePath.split("/").map(encodeURIComponent).join("/");
-    var branch = branchOf(item);
-    var headers = { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" };
-    return fetch(api + "?ref=" + encodeURIComponent(branch), { headers: headers })
-      .then(function (r) { assertOk(r, item); return r.json(); })
-      .then(function (info) {
-        var text = b64decode(info.content);
-        var out = agent ? editFrontmatter(text, "agent", agent) : removeFrontmatter(text, "agent");
-        out = editFrontmatter(out, "updated", today());
-        return fetch(api, {
-          method: "PUT",
-          headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-          body: JSON.stringify({ message: "roadmap: " + item.slug + " → agent " + (agent || "unassigned"), content: b64encode(out), sha: info.sha, branch: branch }),
-        });
-      })
-      .then(function (r) { assertOk(r, item); });
+    return writePuck(item, "roadmap: " + item.slug + " → agent " + (agent || "unassigned"), function (text) {
+      return agent ? editFrontmatter(text, "agent", agent) : removeFrontmatter(text, "agent");
+    });
   }
   function changeAgent(item, agent) {
     if (agent === (item.agent || null) || !ghToken()) return;
@@ -10292,7 +10319,7 @@
       .catch(function (err) {
         var back = rowPlace(item);
         noteWriteError(item, err);
-        item.agent = prevA; item.updated = prevU;
+        if (item.agent === agent) { item.agent = prevA; item.updated = prevU; }
         renderBoard(); buildAgentChips(); reopenIfOpen(item);
         if (back) back();
         toast("✗ " + err.message, true);
@@ -10303,45 +10330,23 @@
   // removes it). issueState is reconciled against the real issue at the next
   // harvest, which also refreshes the Discussion tab and drift flags.
   function commitIssue(item, number) {
-    var token = ghToken();
-    var api = "https://api.github.com/repos/" + item.repo + "/contents/" + item.sourcePath.split("/").map(encodeURIComponent).join("/");
-    var branch = branchOf(item);
-    var headers = { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" };
-    return fetch(api + "?ref=" + encodeURIComponent(branch), { headers: headers })
-      .then(function (r) { assertOk(r, item); return r.json(); })
-      .then(function (info) {
-        var text = b64decode(info.content);
-        var out = number ? editFrontmatter(text, "issue", number) : removeFrontmatter(text, "issue");
-        out = editFrontmatter(out, "updated", today());
-        return fetch(api, {
-          method: "PUT",
-          headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-          body: JSON.stringify({ message: "roadmap: " + item.slug + (number ? " issue #" + number : " unlink issue"), content: b64encode(out), sha: info.sha, branch: branch }),
-        });
-      })
-      .then(function (r) { assertOk(r, item); });
+    return writePuck(item, "roadmap: " + item.slug + (number ? " issue #" + number : " unlink issue"), function (text) {
+      return number ? editFrontmatter(text, "issue", number) : removeFrontmatter(text, "issue");
+    });
   }
   // Edit the puck's labels by rewriting the `tags:` frontmatter line (empty removes it).
-  function commitTags(item, tags) {
-    var token = ghToken();
-    var api = "https://api.github.com/repos/" + item.repo + "/contents/" + item.sourcePath.split("/").map(encodeURIComponent).join("/");
-    var branch = branchOf(item);
-    var headers = { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" };
-    return fetch(api + "?ref=" + encodeURIComponent(branch), { headers: headers })
-      .then(function (r) { assertOk(r, item); return r.json(); })
-      .then(function (info) {
-        var text = b64decode(info.content);
-        // The list itself, not a rendered one: `formatValue` encodes each item, and a
-        // pre-rendered `[a, b]` would reach `encodeScalar` and come back quoted whole.
-        var out = tags.length ? editFrontmatter(text, "tags", tags) : removeFrontmatter(text, "tags");
-        out = editFrontmatter(out, "updated", today());
-        return fetch(api, {
-          method: "PUT",
-          headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-          body: JSON.stringify({ message: "roadmap: " + item.slug + " labels", content: b64encode(out), sha: info.sha, branch: branch }),
-        });
-      })
-      .then(function (r) { assertOk(r, item); });
+  // Labels are applied as a change to what the *file* says, not written whole from the
+  // board's copy. The board's copy is the harvest, up to an hour old: a tag an agent or
+  // the CLI committed since then was not in it, and writing the board's list whole
+  // deleted that tag without a word. So the edit is the difference between what the
+  // board showed (`before`) and what the user chose, applied to the fetched list.
+  // Resolves with the list that was written, for the board to show.
+  function commitTags(item, tags, before) {
+    var written = tags;
+    return writePuck(item, "roadmap: " + item.slug + " labels", function (text) {
+      written = applyListChange(fmt().readList(text, "tags"), before || [], tags, String);
+      return written.length ? editFrontmatter(text, "tags", written) : removeFrontmatter(text, "tags");
+    }).then(function () { return written; });
   }
   function changeTags(item, tags) {
     if (!ghToken() || tags.join(",") === (item.tags || []).join(",")) return;
@@ -10349,10 +10354,15 @@
     item.tags = tags; item.updated = today();
     renderBoard(); reopenIfOpen(item);
     toast("Saving…");
-    commitTags(item, tags)
-      .then(function () { toast("✓ Labels saved — live in ~1 min"); })
+    commitTags(item, tags, prev || [])
+      .then(function (written) {
+        // What the file now holds — the user's change applied to the file's own list,
+        // which can carry labels committed since the board loaded.
+        if (item.tags === tags) { item.tags = written; renderBoard(); reopenIfOpen(item); }
+        toast("✓ Labels saved — live in ~1 min");
+      })
       .catch(function (err) {
-        item.tags = prev; item.updated = prevU;
+        if (item.tags === tags) { item.tags = prev; item.updated = prevU; }
         noteWriteError(item, err);
         renderBoard(); reopenIfOpen(item);
         toast("✗ " + err.message, true);
@@ -10360,23 +10370,9 @@
   }
   // Write the horizon by rewriting the `target:` frontmatter line (null removes it).
   function commitTarget(item, date) {
-    var token = ghToken();
-    var api = "https://api.github.com/repos/" + item.repo + "/contents/" + item.sourcePath.split("/").map(encodeURIComponent).join("/");
-    var branch = branchOf(item);
-    var headers = { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" };
-    return fetch(api + "?ref=" + encodeURIComponent(branch), { headers: headers })
-      .then(function (r) { assertOk(r, item); return r.json(); })
-      .then(function (info) {
-        var text = b64decode(info.content);
-        var out = date ? editFrontmatter(text, "target", date) : removeFrontmatter(text, "target");
-        out = editFrontmatter(out, "updated", today());
-        return fetch(api, {
-          method: "PUT",
-          headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-          body: JSON.stringify({ message: "roadmap: " + item.slug + (date ? " target " + date : " clear target"), content: b64encode(out), sha: info.sha, branch: branch }),
-        });
-      })
-      .then(function (r) { assertOk(r, item); });
+    return writePuck(item, "roadmap: " + item.slug + (date ? " target " + date : " clear target"), function (text) {
+      return date ? editFrontmatter(text, "target", date) : removeFrontmatter(text, "target");
+    });
   }
   function changeTarget(item, date) {
     date = date || null;
@@ -10390,7 +10386,7 @@
       .then(function () { toast(date ? "✓ Target " + date + " — live in ~1 min" : "✓ Target cleared — live in ~1 min"); })
       .catch(function (err) {
         var back = rowPlace(item);
-        item.target = prevT; item.updated = prevU;
+        if (item.target === date) { item.target = prevT; item.updated = prevU; }
         noteWriteError(item, err);
         renderBoard(); reopenIfOpen(item);
         if (back) back();
@@ -10697,8 +10693,16 @@
     }
     return false;
   }
-  function commitDepends(item, refs, message) {
-    return commitFields(item, { depends: refs.length ? refs : null }, message); // the list, not a rendered one
+  // Same rule as labels: the change is applied to the file's own list, keyed by what a
+  // reference *is*, so `auth` and `me/repo#auth` are one entry and a blocker committed
+  // since the harvest is kept. Resolves with the list that was written.
+  function commitDepends(item, refs, message, before) {
+    var written = refs;
+    var key = function (r) { return fmt().refKey(r, item.repo); };
+    return writePuck(item, message, function (text) {
+      written = applyListChange(fmt().readList(text, "depends"), before || [], refs, key);
+      return written.length ? editFrontmatter(text, "depends", written) : removeFrontmatter(text, "depends");
+    }).then(function () { return written; });
   }
   // `refs` is the whole new list — one field, one commit, like every other write.
   function changeDepends(item, refs, message) {
@@ -10709,10 +10713,13 @@
     recomputeDeps();
     renderBoard(); reopenIfOpen(item);
     toast("Saving…");
-    commitDepends(item, refs, message)
-      .then(function () { toast("✓ Saved — live in ~1 min"); })
+    commitDepends(item, refs, message, prev || [])
+      .then(function (written) {
+        if (item.depends === refs) { item.depends = written; recomputeDeps(); renderBoard(); reopenIfOpen(item); }
+        toast("✓ Saved — live in ~1 min");
+      })
       .catch(function (err) {
-        item.depends = prev; item.updated = prevU;
+        if (item.depends === refs) { item.depends = prev; item.updated = prevU; }
         recomputeDeps();
         noteWriteError(item, err);
         renderBoard(); reopenIfOpen(item);
@@ -10852,9 +10859,11 @@
     commitParent(item, raw)
       .then(function () { toast(raw ? "✓ Part of " + target.title + " — live in ~1 min" : "✓ Out of its parent — live in ~1 min"); })
       .catch(function (err) {
-        relink(item, prevRef, prevRaw);
-        item.signals = prevSignals;
-        item.updated = prevU;
+        if (item.parent === raw) {
+          relink(item, prevRef, prevRaw);
+          item.signals = prevSignals;
+          item.updated = prevU;
+        }
         noteWriteError(item, err);
         afterEdit(item, prevRef, parentId);
         toast("✗ " + err.message, true);
@@ -11001,7 +11010,7 @@
     commitIssue(item, number)
       .then(function () { toast(number ? "✓ Linked issue #" + number + " — live in ~1 min" : "✓ Unlinked — live in ~1 min"); })
       .catch(function (err) {
-        item.issue = prevI; item.issueState = prevState; item.updated = prevU;
+        if (item.issue === number) { item.issue = prevI; item.issueState = prevState; item.updated = prevU; }
         noteWriteError(item, err);
         renderBoard(); reopenIfOpen(item);
         toast("✗ " + err.message, true);
@@ -11048,8 +11057,8 @@
     var api = "https://api.github.com/repos/" + item.repo + "/contents/" + item.sourcePath.split("/").map(encodeURIComponent).join("/");
     var branch = branchOf(item);
     var headers = { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" };
-    return fetch(api + "?ref=" + encodeURIComponent(branch), { headers: headers })
-      .then(function (r) { assertOk(r, item); return r.json(); })
+    return fetch(api + "?ref=" + encodeURIComponent(branch), { headers: headers, cache: "no-store" })
+      .then(function (r) { assertRead(r, item); return r.json(); })
       .then(function (info) {
         return fetch(api, {
           method: "DELETE",
@@ -11057,7 +11066,7 @@
           body: JSON.stringify({ message: "roadmap: delete " + item.slug, sha: info.sha, branch: branch }),
         });
       })
-      .then(function (r) { assertOk(r, item); });
+      .then(function (r) { assertWrite(r, item); });
   }
   function confirmDeletePuck(item) {
     if (!canWrite(item)) return;
@@ -11082,27 +11091,32 @@
   }
 
   // Commit an edited body via the Contents API (read sha → PUT), bumping updated.
-  function commitBody(item, newBody) {
-    var token = ghToken();
-    var api = "https://api.github.com/repos/" + item.repo + "/contents/" + item.sourcePath.split("/").map(encodeURIComponent).join("/");
-    var branch = branchOf(item);
-    var headers = { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" };
-    return fetch(api + "?ref=" + encodeURIComponent(branch), { headers: headers })
-      .then(function (r) { assertOk(r, item); return r.json(); })
-      .then(function (info) {
-        // The owner's function, called directly: the one-line wrapper that used to sit
-        // here shadowed the name it delegated to and had this single caller.
-        var out = fmt().replaceBody(b64decode(info.content), newBody);
-        if (out == null) throw new Error("no frontmatter");
-        out = editFrontmatter(out, "updated", today());
-        return fetch(api, {
-          method: "PUT",
-          headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
-          body: JSON.stringify({ message: "roadmap: " + item.slug + " edit body", content: b64encode(out), sha: info.sha, branch: branch }),
-        });
-      })
-      .then(function (r) { assertOk(r, item); });
+  // The body is replaced whole, so it may only replace the text the editor started from.
+  // Filled from the harvest, the editor could hold a body an hour old, and saving it
+  // overwrote whatever an agent had written into the puck since — the field agents write
+  // their research into. If the file's body is not the one the edit began from, nothing
+  // is written and the caller keeps the user's text.
+  function commitBody(item, newBody, startedFrom) {
+    return writePuck(item, "roadmap: " + item.slug + " edit body", function (text) {
+      var now = fmt().readBody(text);
+      if (now != null && startedFrom != null && now.trim() !== String(startedFrom).trim()) {
+        var e = new Error("The text changed in " + item.repoName + " since the board loaded it — nothing was saved. Your edit is kept: reload, then reopen the editor.");
+        e.status = 409;
+        throw e;
+      }
+      // The owner's function, called directly: the one-line wrapper that used to sit
+      // here shadowed the name it delegated to and had this single caller.
+      var out = fmt().replaceBody(text, newBody);
+      if (out == null) throw new Error("no frontmatter");
+      return out;
+    });
   }
+
+  // A body edit that failed to save, kept per tab until it is saved or cancelled.
+  function unsavedKey(item) { return "roadmap-unsaved-body:" + item.id; }
+  function keepUnsaved(item, text) { try { sessionStorage.setItem(unsavedKey(item), text); } catch (e) {} }
+  function readUnsaved(item) { try { return sessionStorage.getItem(unsavedKey(item)); } catch (e) { return null; } }
+  function forgetUnsaved(item) { try { sessionStorage.removeItem(unsavedKey(item)); } catch (e) {} }
 
   // Swap the rendered body for a textarea; Save commits, Cancel restores.
   //
@@ -11123,7 +11137,12 @@
     editBtn.style.display = "none";
     var ta = document.createElement("textarea");
     ta.className = "body-editor";
-    ta.value = item.body || "";
+    // What the edit starts from is what the save checks the file against: the board's
+    // body, never the text restored below, which is the user's and not the file's.
+    var startedFrom = item.body || "";
+    var unsaved = readUnsaved(item);
+    ta.value = unsaved != null ? unsaved : startedFrom;
+    if (unsaved != null) toast("Your unsaved text from the last attempt is back in the editor.");
     var actions = el("div", "body-edit-actions");
     var save = el("button", "tbtn primary", "Save");
     var cancel = el("button", "tbtn", "Cancel");
@@ -11178,15 +11197,24 @@
       bodyEl.innerHTML = renderMd(md || "(no details)");
       editBtn.style.display = "";
     }
-    cancel.addEventListener("click", function () { restore(item.body); });
+    cancel.addEventListener("click", function () { forgetUnsaved(item); restore(item.body); });
     save.addEventListener("click", function () {
-      var newBody = ta.value, prev = item.body;
+      var newBody = ta.value, prev = item.body, prevU = item.updated;
       item.body = newBody; item.updated = today();
       restore(newBody);
       toast("Saving…");
-      commitBody(item, newBody)
-        .then(function () { toast("✓ Saved — live in ~1 min"); })
-        .catch(function (err) { item.body = prev; noteWriteError(item, err); openModal(item); toast("✗ " + err.message, true); });
+      commitBody(item, newBody, startedFrom)
+        .then(function () { forgetUnsaved(item); toast("✓ Saved — live in ~1 min"); })
+        .catch(function (err) {
+          // Kept for the next time the editor opens on this puck, in this tab. A failed
+          // save used to throw the text away and pull the reader back to the puck from
+          // wherever they had gone; now it does neither.
+          keepUnsaved(item, newBody);
+          if (item.body === newBody) { item.body = prev; item.updated = prevU; }
+          noteWriteError(item, err);
+          reopenIfOpen(item);
+          toast("✗ " + err.message, true);
+        });
     });
   }
 
@@ -11296,6 +11324,7 @@
         ? "No write access to that repo — your token needs Contents: write"
         : "create failed (" + r.status + ")");
       e.status = r.status;
+      e.phase = "write"; // a create is a write: its 403/404 is the token's answer
       throw e;
     });
   }
@@ -11710,12 +11739,20 @@
     var token = ghToken();
     var api = "https://api.github.com/repos/" + repo + "/contents/board.config.json";
     var headers = { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" };
-    var errItem = { repo: repo, repoName: repo };
-    return fetch(api, { headers: headers })
-      .then(function (r) { assertOk(r, errItem); return r.json(); })
+    var errItem = { repo: repo, repoName: repo, sourcePath: "board.config.json" };
+    return fetch(api, { headers: headers, cache: "no-store" })
+      .then(function (r) { assertRead(r, errItem); return r.json(); })
       .then(function (info) {
-        var cfg = dict();
-        try { cfg = JSON.parse(b64decode(info.content)); } catch (e) {}
+        // A config that does not parse is refused, not replaced. Starting from an empty
+        // object here wrote back only the keys this save knows about, so one stray comma
+        // in someone's hand edit cost them every other setting the board had.
+        var cfg;
+        try { cfg = JSON.parse(b64decode(info.content)); } catch (e) {
+          throw new Error("board.config.json in " + repo + " is not valid JSON — fix it by hand first; nothing was saved");
+        }
+        if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) {
+          throw new Error("board.config.json in " + repo + " is not an object — nothing was saved");
+        }
         cfg.title = next.title; cfg.description = next.description; cfg.repoUrl = next.repoUrl;
         if (next.sections) cfg.sections = next.sections;
         var out = JSON.stringify(cfg, null, 2) + "\n";
@@ -11725,7 +11762,7 @@
           body: JSON.stringify({ message: "roadmap: update board config", content: b64encode(out), sha: info.sha }),
         });
       })
-      .then(function (r) { assertOk(r, errItem); });
+      .then(function (r) { assertWrite(r, errItem); });
   }
   // Settings: workspace identity writes through to board.config.json (git-native,
   // the same pen as puck edits); preferences are per-browser.

@@ -307,6 +307,14 @@ measured wrong. The rules that hold across all of them:
 - **One writer per fact:** `liftArchive()`, `sortChain()`, `sortChosen()`, `scrollPort()`,
   `statusRank()`, `setTheme()`, `markStops()`. Two functions in `app.js` that must agree about a
   moving answer is the shape to clean up.
+- **A write starts from the file, not from the board.** Every edit of an existing puck goes
+  through `writePuck()`: it reads the file uncached (`cache: "no-store"` — GitHub's 60-second
+  cache otherwise served the pre-edit sha), applies the edit to *that* text, and writes against
+  its sha, one write at a time per puck. The board shows a harvest up to an hour old, so a list
+  edit is applied as a change to the file's own list (`applyListChange`), and a body is only
+  replaced if the file still holds the body the editor opened with — otherwise nothing is
+  written and the text is kept for the next attempt. A failed write rolls back only what it set,
+  and only a write's 403/404 marks a repo read-only; a read's 404 is a moved file.
 - **A lookup table has no prototype.** `table({…})` for a lookup written in the source,
   `dict()` for a map data is poured into; `{}` is not written in `app.js`. Every table is
   indexed by a string from outside, and a plain object answers for `constructor` —
