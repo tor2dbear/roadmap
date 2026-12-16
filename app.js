@@ -9924,6 +9924,7 @@
   // Pucks whose file on the board is not the one in the repo any more: not editable until
   // the next harvest (the folder copy of a duplicate slug, once its flat twin is deleted).
   var awaitingFile = dict();
+  var deleting = dict(); // puck id → the file a delete of it is on its way to remove
   function canWrite(item) { return !(awaitingFile && awaitingFile[item.id]) && canWriteRepo(item.repo); }
   // Writing is not the same question as *creating*. A `checklist`/`prose` source can be
   // perfectly writable and still be the wrong place for a new file: the harvester runs
@@ -11224,7 +11225,17 @@
     toast("Deleting…");
     // In line with the puck's writes: an edit queued before the delete lands on the file it
     // was made on, and one queued after it is refused rather than redirected.
-    var del = (writeChains[item.id] || Promise.resolve()).catch(function () {}).then(function () { return commitDelete(item); });
+    // The file the user confirmed, held: a second confirmation queued behind the first
+    // would otherwise run after it had moved the puck to the surviving file, and delete
+    // that one too. The delete runs only while that is still the puck's file.
+    var path = item.sourcePath;
+    if (deleting[item.id] === path) return;
+    deleting[item.id] = path;
+    var del = (writeChains[item.id] || Promise.resolve()).catch(function () {}).then(function () {
+      if (item.sourcePath !== path || awaitingFile[item.id]) throw new Error(path + " is already deleted");
+      return commitDelete(item);
+    });
+    del.then(function () { delete deleting[item.id]; }, function () { delete deleting[item.id]; });
     writeChains[item.id] = del;
     del
       .then(function () {

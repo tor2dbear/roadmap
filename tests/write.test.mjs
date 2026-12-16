@@ -476,4 +476,27 @@ export async function run({ open }) {
     eq(gh.log.filter((l) => /^PUT .*README\.md$/.test(l)), [], "ingen skrivning hamnar i README.md");
     await open.closeAll();
   }
+
+  group("två bekräftelser tar bort en fil, inte båda");
+  {
+    // Delete stays in the menu while the first delete is on its way. A second one queued
+    // behind it ran after the puck had moved to the surviving file — and deleted that too.
+    const gh = githubStub({ delay: (req) => (req.method() === "DELETE" ? 1500 : 50) });
+    const data = (d) => {
+      Object.assign(d.items.find((i) => i.slug === "a-parent"), { shadowed: ["roadmap/a-parent/README.md"], signals: [{ type: "slug-duplicate" }] });
+      return d;
+    };
+    const p = await open("#alpha/a-parent", { token: true, github: gh.handler, data });
+    p.on("dialog", (dlg) => dlg.accept());
+    await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+    for (let i = 0; i < 2; i++) {
+      await p.locator("[aria-label='More actions']:visible").first().click();
+      await p.locator(":is(button, [role=menuitem], li):visible", { hasText: /^Delete/ }).last().click();
+      await p.waitForTimeout(200);
+    }
+    await p.waitForTimeout(3500);
+    eq(gh.log.filter((l) => l.startsWith("DELETE")).map((l) => l.split("/contents/")[1]), ["roadmap/a-parent.md"],
+      "bara filen som bekräftades tas bort");
+    await open.closeAll();
+  }
 }
