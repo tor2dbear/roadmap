@@ -22,11 +22,17 @@ async function addLabel(p, tag) {
   // which closes whichever surface is open, inside the page and only while one is. Not
   // Escape, which reaches the page and closes the puck when a re-render took the picker
   // first; not its own button, which a re-render replaces between finding and clicking it.
-  await p.evaluate(() => {
-    if (!document.querySelector(".pick-find")) return;
-    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  });
+  // A surface starts listening for outside clicks a tick after it opens (so the click that
+  // opened it does not close it), and under load that tick can come after this one: the
+  // click is repeated until the picker is gone.
+  for (let i = 0; i < 50 && (await p.locator(".token-input").count()); i++) {
+    await p.evaluate(() => {
+      if (!document.querySelector(".pick-find")) return;
+      document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await p.waitForTimeout(100);
+  }
   await p.waitForSelector(".token-input", { state: "detached" });
 }
 // Wait until the stub has seen `n` requests to a file, or give up after `ms`.
