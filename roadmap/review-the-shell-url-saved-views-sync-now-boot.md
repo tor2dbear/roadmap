@@ -1,8 +1,8 @@
 ---
 title: "Review the shell: URL, saved views, Sync now, boot"
-status: later
+status: done
 tags: [review, ui]
-updated: 2026-09-21
+updated: 2026-12-21
 created: 2026-09-21
 parent: read-the-board-surface-by-surface
 order: 60
@@ -45,3 +45,39 @@ so a defect here cannot corrupt a puck — but it can commit.
 
 - `?collapsed=` carries group keys that belong to whatever `?group=` is set to and
   are dropped when it changes. What happens to a link where the two disagree?
+
+## Outcome
+
+**2026-12-21.** Two cold reads: one of the URL, boot, the sidebar and the mobile drawer, one
+of saved views and `Sync now`. Each finding was reproduced in Chromium through the test
+fixture before it was fixed, and each fix has a check in `tests/shell.test.mjs` that fails on
+the old code.
+
+- **P1: a saved view was written from the board's copy of the list**, which is up to an
+  hour old, and that copy replaced the file's. A view saved in another tab, or a minute
+  earlier, was deleted by the next save, which said "✓ Saved" both times. Save, Update,
+  Rename, Duplicate and Remove are now changes applied to the list the file holds, one
+  write at a time, the same rule `writePuck()` follows for pucks. Entries without a name
+  (someone editing by hand) are kept.
+- **Two quick clicks on Update** sent two writes against one sha. The second got a 409 and
+  reported a failure, calling the config file "the puck", after the first had landed.
+- **Sync now reloaded the page over a body edit in progress.** The reload waits now until no
+  editor, surface or panel is open and no write is in flight, and the toast says so.
+- **`"views": {}` in a hand-edited `board.config.json`** threw and drew nothing.
+- **Back after leaving a puck through the sidebar** restored the URL but not the board. A
+  history step that changes the query now reads it again.
+- **A saved view opened by its link, or reloaded,** was not known as that view. Its edits
+  went into the built-in view's display memory and the title said nothing.
+- **The Display dot was lit on default boards** (`?view=ready&done=1`, `?layout=list&empty=0`,
+  `?view=inbox&group=repo`). It now asks the same question as the URL: is any display key
+  written?
+- **The closed mobile drawer** stayed in the tab order. It had no `aria-expanded` and did not
+  close on Escape, and its New button left it open behind the panel.
+
+Left as it is: renaming a view onto a name that already exists drops the other view. That
+is the save path's rule (one name, one view), and the code says so where it happens.
+
+The open question: a `collapsed` key that names no group under the current `group` is
+dropped when the link is read. A link or a view memory that changes the grouping without
+saying anything about folds starts with none.
+

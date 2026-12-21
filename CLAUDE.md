@@ -200,8 +200,8 @@ sources.json ──▶ scripts/harvest.mjs ──▶ data/roadmap.json + data/ro
     Marked `adapted`.
 - **`board.config.json`** is the instance's own config — title, description,
   `repoUrl`, and `views[]`: saved views, each a named
-  `{ view, q, group, layout, sort, done, empty, collapsed }` — `VIEW_KEYS` in `app.js`,
-  the same keys as the URL. All eight: a view that names a built-in scope (`view`) or
+  `{ view, q, group, layout, sort, done, empty, collapsed, props }` — `VIEW_KEYS` in
+  `app.js`, the same keys as the URL. All nine: a view that names a built-in scope (`view`) or
   folds groups in the list layout (`collapsed`) carries those too, and listing a subset
   here is how a plan comes to specify a lossy round trip.
   Configuration, not truth (the pucks stay the only data), and hand-editable;

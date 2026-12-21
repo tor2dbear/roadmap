@@ -1395,6 +1395,14 @@ never whether display can be per view but why only the saved ones had it.
   What moved with the rule is one existing check: a reset view now reloads to
   `?layout=list`, not `""`, and it still proves the thing it was written for — a re-run
   migration would put `group=repo` back.
+- **The dot now asks the URL's question outright.** `displayDirty` is "does `viewParamObject`
+  write a display key (`group`, `sort`, `done`, `empty`, `collapsed`, `props`)?" Walking
+  `DISPLAY_DEFAULTS` kept answering differently from the writer on boards where the writer
+  drops a key the view cannot act on: `?view=ready&done=1`, `?view=inbox&group=repo`,
+  `?layout=list&empty=0` and a `collapsed` naming no group all had an empty URL and a lit dot
+  (the shell review, `tests/shell.test.mjs`). Folds are read against the grouping they arrive
+  with: a key that names no bucket of it is dropped, and a grouping changed without a word
+  about folds starts with none.
 - **A view you have never set up opens at the defaults, not at the last view's.**
   Inheritance would be softer and still contagious, and worst on a first visit — the one
   time nothing on screen can correct you.
