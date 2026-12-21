@@ -26,6 +26,9 @@ export async function run({ open }) {
       await p.locator(".token-panel input").first().fill("Halvskriven puck");
       await p.locator(".token-panel .pick-chip").first().click();
       await p.waitForSelector(".pop, .sheet");
+      // A surface listens from the turn after it opens, and a key pressed before that is
+      // not yet its own. Waited for, or a slow runner measures the race and not the layers.
+      await p.waitForTimeout(300);
       await p.keyboard.press("Escape");
       await p.waitForTimeout(250);
       eq(await läge(p), { ytor: 0, panel: true, puck: true, modal: true },
@@ -151,7 +154,13 @@ export async function run({ open }) {
     const l = await open("?layout=list", { data: många, viewport: { width: 1200, height: 700 } });
     await l.locator("#displayBtn").click();
     await l.waitForSelector(".pop");
+    // Placed and fitted after it is drawn; the box is read once it has settled, or the
+    // pointer lands where the menu was a frame ago — over the topbar.
+    await l.waitForTimeout(300);
     const ruta = await l.locator(".pop").first().boundingBox();
+    await l.mouse.move(ruta.x + ruta.width / 2, ruta.y + ruta.height / 2);
+    ok(await l.evaluate(([x, y]) => !!document.elementFromPoint(x, y).closest(".pop"), [ruta.x + ruta.width / 2, ruta.y + ruta.height / 2]),
+      "pekaren står över menyn");
     await l.mouse.move(ruta.x + ruta.width / 2, ruta.y + ruta.height / 2);
     for (let i = 0; i < 3; i++) await l.mouse.wheel(0, 100);
     await l.waitForTimeout(300);
