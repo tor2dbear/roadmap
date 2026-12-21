@@ -3561,6 +3561,10 @@
     root.style.transform = "";
     root.style.maxHeight = "";
     var list = root.querySelector(".pick-list");
+    // Its place, kept across the refit: measuring it uncapped clamps `scrollTop` to the
+    // taller box's range, and the re-cap does not hand it back — toggling a label near the
+    // end of a capped list threw the row you had just tapped out of view.
+    var listAt = list ? list.scrollTop : 0;
     if (list) list.style.maxHeight = "";
     root.classList.remove("pop-flip");
     var r = root.getBoundingClientRect();
@@ -3614,6 +3618,7 @@
       if (list && lh - giveUp >= 32) {
         list.style.maxHeight = Math.round(lh - giveUp) + "px";
         root.style.overflowY = "";
+        list.scrollTop = listAt;
         return;
       }
       root.style.maxHeight = Math.round(room) + "px";
@@ -3621,6 +3626,7 @@
     } else {
       root.style.overflowY = "";
     }
+    if (list) list.scrollTop = listAt;
   }
 
   //   opts: { title, anchorWrap, cls, help, onClose, build(body, api) }

@@ -282,6 +282,18 @@ export async function run({ open }) {
         iFönstret: ruta.bottom <= innerHeight + 1 };
     });
     eq(m, { skrollar: ["pick-list"], fältSyns: true, iFönstret: true }, "en skrollyta, listan, och sökfältet står kvar");
+    // …och listan behåller sin plats när den passas om. Att välja en etikett långt ner
+    // ändrar etikettraden, ytan mäts om, och mätt okapad klämdes listans offset till den
+    // högre lådans räckvidd — raden man just tryckt på skrollade ur bild.
+    const före = await p.evaluate(() => { const l = document.querySelector(".pop .pick-list"); l.scrollTop = l.scrollHeight; return l.scrollTop; });
+    await p.evaluate(() => {
+      const l = document.querySelector(".pop .pick-list"), r = l.getBoundingClientRect();
+      const rad = [...l.querySelectorAll(".row")].reverse().find((e) => { const b = e.getBoundingClientRect(); return b.top >= r.top && b.bottom <= r.bottom; });
+      rad.click();
+    });
+    await p.waitForTimeout(300);
+    const efter = await p.evaluate(() => document.querySelector(".pop .pick-list").scrollTop);
+    ok(Math.abs(efter - före) < 40, `listan står kvar där den var: ${före} → ${efter}`);
     await open.closeAll();
   }
 }
