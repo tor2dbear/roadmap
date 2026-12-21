@@ -66,15 +66,18 @@ test fixture before it was fixed, and each fix has a check in `tests/pane.test.m
   Part of has already passed `wouldLoop`, so once it resolves the flag is cleared.
 - **An unbreakable title, flag or rail value pushed the page 160–220px sideways on a phone.**
   An unresolved `owner/repo#slug` is exactly the case that shows the raw text.
-- **A checklist or prose item offered ＋ Add puck.** The member's `parent:` would have
-  named a slug made from bullet text.
 - **The body renderer.**
   - An unclosed `[` rescanned to the end of the paragraph, so a 200 KB body took 8 s and
     1 MB took 40 s. Issue bodies and comments go through the same renderer.
   - A code span inside a URL put `<code>` into the href.
   - Both are bounded now. Neither was exploitable: 35 injection payloads stayed inert.
 
-Left as it is: focus is not returned to the card when a puck closes, because cards are not
+Left as it is: a checklist or prose item still offers ＋ Add puck. The part's `parent:`
+then names a slug made from bullet text, which breaks if the bullet is reworded. This was
+decided earlier, and `create.test.mjs` holds it. It is now written down in CONVENTION.md,
+where the harvest's `parent-missing` covers the breakage.
+
+Left as it is, too: focus is not returned to the card when a puck closes, because cards are not
 tab stops. That is a question for the board's keyboard model, not for the pane.
 
 The open question: yes, Activity reads git history from the browser. It calls GitHub's

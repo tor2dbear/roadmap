@@ -11470,10 +11470,11 @@
       canWrite(other) && !wouldLoop(other, item.id);
   }
   function canAddMember(item) {
-    // A checklist or prose item has no file of its own, and its id is a slug made from
-    // bullet text: a member's `parent:` would point at that, and break the day the
-    // bullet is reworded. Every other editor in the rail asks the same question.
-    if (!ghToken() || !item.native) return false;
+    // An adapted item may be a parent: the member's `parent:` is written in the member's
+    // own file, never in the checklist. What it names is a slug made from bullet text, so
+    // rewording the bullet breaks the link — CONVENTION.md says so, and the harvest flags
+    // it `parent-missing` rather than losing it silently.
+    if (!ghToken()) return false;
     // Creating the first member is precisely what an empty parent needs, and the old
     // condition made that unreachable: no existing candidate, no picker, no way to
     // make one. The picker is worth drawing whenever *either* end is possible — but

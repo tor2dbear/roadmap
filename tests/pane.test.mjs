@@ -182,15 +182,4 @@ export async function run({ open }) {
       await open.closeAll();
     }
   }
-
-  group("en checklistepunkt erbjuder inte att lägga till delar");
-  {
-    // Medlemmens `parent:` skulle peka på en slug gjord av punktens text, och gå sönder
-    // den dag punkten skrivs om. Alla andra redigerare i railen frågar redan om `native`.
-    const p = await open("#alpha/a-later", { token: true, github: githubStub().handler, data: (d) => {
-      const a = d.items.find((i) => i.id === "alpha/a-later"); a.native = false; a.adapter = "checklist"; return d; } });
-    await p.waitForTimeout(400);
-    eq(await p.locator(".prop-trigger", { hasText: "Add puck" }).count(), 0, "ingen Add puck");
-    await open.closeAll();
-  }
 }
