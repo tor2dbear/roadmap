@@ -4179,6 +4179,13 @@
   // the harvester then reconciled a stranger's state onto your card with nothing
   // looking wrong. A `?query` did the same. The bare-number form is anchored, so a
   // string that is neither is rejected rather than half-read.
+  // The repo a pasted issue URL points into, or null for a bare number. `issue:` is a
+  // number in the puck's own repo, so a link to another repo's #12 stored as `12` names a
+  // different issue — the one with that number here.
+  function issueRepo(s) {
+    var m = String(s).trim().match(/github\.com\/([^\/\s]+)\/([^\/\s]+)\/issues\/\d+/i);
+    return m ? m[1] + "/" + m[2] : null;
+  }
   function parseIssue(s) {
     s = String(s).trim();
     var m = s.match(/\/issues\/(\d+)/);
@@ -4239,6 +4246,11 @@
         if (val === "") { if (item.issue) changeIssue(item, null); return; }
         var n = parseIssue(val);
         if (!n) { toast("\u2717 Use an issue number or URL", true); return; }
+        var elsewhere = issueRepo(val);
+        if (elsewhere && elsewhere.toLowerCase() !== item.repo.toLowerCase()) {
+          toast("\u2717 That issue is in " + elsewhere + " — a puck links an issue in its own repo, " + item.repo, true);
+          return;
+        }
         changeIssue(item, n);
       },
     });
@@ -6062,7 +6074,7 @@
           // Only offer a position we can actually write — refusing after the drop
           // would be worse than not inviting it.
           var over = dropPointAt(cards, e.clientY, grp.items, dragItem);
-          if (orderBetween(over.prev, over.next) == null) { clearDropTargets(); return; }
+          if (orderBetween(over.prev, over.next, columnRanks(grp.key, dragItem)).why) { clearDropTargets(); return; }
           showDropLine(cards, over.before);
         });
         cards.addEventListener("drop", function (e) {
@@ -6073,11 +6085,9 @@
           dragItem = null;
           var at = dropPointAt(cards, e.clientY, grp.items, moving);
           clearDropTargets();
-          var order = orderBetween(at.prev, at.next);
-          if (order == null) {
-            toast("✗ Can’t place below an unranked puck — run `roadmap renumber` first", true);
-            return;
-          }
+          var placed = orderBetween(at.prev, at.next, columnRanks(grp.key, moving));
+          if (placed.why) { toast("✗ " + ORDER_REFUSED[placed.why], true); return; }
+          var order = placed.order;
           var moved = g.keyOf(moving) !== grp.key;
           changeOrder(moving, order, moved ? grp.key : null, g);
         });
@@ -10165,15 +10175,45 @@
   // card there: any value at all lifts it into the ranked block, above every
   // unranked puck. Rather than land it somewhere the pointer never was, refuse and
   // point at `roadmap renumber`, which ranks the column in one local pass.
+  //
+  // `peers` are the ranks of every other puck in the column, the ones a filter hides
+  // included: the visible neighbours are not the column. A value computed from them alone
+  // could land on a hidden card's rank, and two pucks sharing a rank have no order between
+  // them at all. So the value is taken against the nearest rank on each side among all of
+  // them. The answer is `{ order }`, or `{ why }` when no single write can say it — and
+  // the reasons are different fixes, so they are told apart.
   var ORDER_STEP = 10;
-  function orderBetween(prev, next) {
+  function orderBetween(prev, next, peers) {
+    var ranks = (peers || []).filter(function (o) { return typeof o === "number" && isFinite(o); });
     var b = next && next.order != null ? next.order : null;
-    if (prev == null) return b == null ? ORDER_STEP : b - ORDER_STEP; // the very top
-    if (prev.order == null) return null;                // below an unranked card
+    var below = function (x) { return ranks.filter(function (o) { return o < x; }); };
+    var above = function (x) { return ranks.filter(function (o) { return o > x; }); };
+    var mid = function (lo, hi) {
+      var m = (lo + hi) / 2;
+      return m === lo || m === hi ? { why: "gap" } : { order: m };   // float limit
+    };
+    if (prev == null) {                                            // the very top
+      if (b == null) return { order: ranks.length ? Math.min.apply(null, ranks) - ORDER_STEP : ORDER_STEP };
+      var lo = below(b);
+      return lo.length ? mid(Math.max.apply(null, lo), b) : { order: b - ORDER_STEP };
+    }
+    if (prev.order == null) return { why: "unranked" };            // below an unranked card
     var a = prev.order;
-    if (b == null) return a + ORDER_STEP;               // below every ranked card
-    var mid = (a + b) / 2;
-    return mid === a || mid === b ? null : mid;         // gap exhausted (float limit)
+    if (b === a) return { why: "tie" };                            // the two share a rank
+    var hi = above(a);
+    if (!hi.length) return { order: a + ORDER_STEP };              // below every ranked card
+    var up = Math.min.apply(null, hi);
+    return up === b || b == null || up < b ? mid(a, up) : { why: "tie" };
+  }
+  var ORDER_REFUSED = table({
+    unranked: "Can’t place below an unranked puck — run `roadmap renumber` first",
+    tie: "Those two pucks share a rank, so nothing fits between them — run `roadmap renumber` first",
+    gap: "No room left between those two ranks — run `roadmap renumber` first",
+  });
+  // The ranks in a status column, from every puck in it and not only the ones drawn.
+  function columnRanks(status, moving) {
+    return DATA.items.filter(function (it) { return it !== moving && it.status === status && it.order != null; })
+      .map(function (it) { return it.order; });
   }
   function changeOrder(item, order, alsoKey, group) {
     if (!ghToken()) return;
@@ -11157,14 +11197,21 @@
     item.updated = today();
     rederive(item); renderBoard(); reopenIfOpen(item);
     toast("Saving…");
-    commitIssue(item, number)
-      .then(function () { editWritten(edit, { issue: number, state: setState }); toast(number ? "✓ Linked issue #" + number + " — live in ~1 min" : "✓ Unlinked — live in ~1 min"); })
+    // Resolves with the error when the link was rolled back, and with null when it was
+    // written — so the caller that has just created the issue can say what is left over.
+    return commitIssue(item, number)
+      .then(function () {
+        editWritten(edit, { issue: number, state: setState });
+        toast(number ? "✓ Linked issue #" + number + " — live in ~1 min" : "✓ Unlinked — live in ~1 min");
+        return null;
+      })
       .catch(function (err) {
         var was = editFailed(edit);
         if (was) { item.issue = was.value.issue; item.issueState = was.value.state; item.updated = was.updated; }
         noteWriteError(item, err);
         rederive(item); renderBoard(); reopenIfOpen(item);
         toast("✗ " + err.message, true);
+        return err;
       });
   }
 
@@ -11195,7 +11242,14 @@
       if (!r.ok) throw new Error("couldn’t create the issue (" + r.status + ")");
       return r.json();
     }).then(function (data) {
-      if (data && data.number) changeIssue(item, data.number, data.state || "open");
+      if (!(data && data.number)) return;
+      var linking = changeIssue(item, data.number, data.state || "open");
+      // The issue exists on GitHub whatever happens to the link. A failed link used to
+      // roll the puck back and say only why the write failed, leaving an issue nobody had
+      // been told about; it names the number, so it can be linked by hand or closed.
+      if (linking) linking.then(function (err) {
+        if (err) toast("✗ Issue #" + data.number + " was created in " + item.repo + " but not linked (" + err.message + ") — link it with Link issue, or close it", true);
+      });
     }).catch(function (err) { toast("✗ " + (err && err.message || "issue failed"), true); });
   }
 
@@ -11872,7 +11926,18 @@
     var close = panelCloser(back);
     var p = el("div", "token-panel");
     p.appendChild(el("h3", "token-title", "New puck"));
-    var defRepo = preset.repo || defaultCaptureRepo() || (DATA.sources[0] && DATA.sources[0].repo);
+    // Only repos a puck can be created in. A checklist or prose source reads one file and
+    // never `roadmap/<slug>.md`, so a puck written there commits and is gone at the next
+    // harvest — the case `canCreateIn` already refuses for ＋ Add puck. One row per repo,
+    // since a repo can be listed more than once.
+    var seen = dict();
+    var creatable = DATA.sources.filter(function (s) {
+      if (seen[s.repo] || !sourceOf(s.repo) || sourceOf(s.repo).adapter !== "pucks") return false;
+      seen[s.repo] = 1;
+      return true;
+    });
+    var defRepo = preset.repo || defaultCaptureRepo() || (creatable[0] && creatable[0].repo);
+    if (!seen[defRepo] && creatable.length) defRepo = creatable[0].repo;
     // The last native <select> in the app. Same reason as the Display menu's two: on
     // iOS it draws the system wheel, and a focused native field drags the 16px zoom
     // floor along with it. The value lives in a variable now instead of in the DOM.
@@ -11882,7 +11947,7 @@
       projHost.innerHTML = "";
       projHost.appendChild(propPicker({
         title: "Repo", editable: true, boxed: true, current: repo,
-        options: DATA.sources.map(function (s) { return { value: s.repo, label: s.name }; }),
+        options: creatable.map(function (s) { return { value: s.repo, label: s.name }; }),
         valueNode: function (o) { return el("span", null, o.label); },
         onPick: function (v) { repo = v; paintProj(); updatePreview(); },
       }));
