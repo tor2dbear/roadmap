@@ -1,8 +1,8 @@
 ---
 title: "Review the write path: GUI editing back to git"
-status: now
+status: done
 tags: [review, ui]
-updated: 2026-12-16
+updated: 2026-12-21
 created: 2026-09-21
 parent: read-the-board-surface-by-surface
 order: 30
@@ -85,9 +85,22 @@ or an unlinked issue, loses its flag. A cleared parent loses `parent-missing`. D
 unlinks its children, which then show `parent-missing`. Pucks that depended on it now show it
 as a missing reference, and the total no longer counts it.
 
-Still open from the read, for the next PRs: an issue URL from another repo linking the wrong issue;
-rank ties; an issue orphaned when linking it fails; the New puck panel offering a `checklist` or
-`prose` source in its Repo picker (`＋ Add puck` already refuses one through `canCreateIn`).
+Codex's review of that slice also found the edges of a delete that promotes a duplicate slug's
+folder file. That file is now read-only until the next harvest rather than read by the board,
+because reading it would be a second copy of the harvester's parser. Queued edits and a second
+confirmation can no longer reach the surviving file.
+
+**Fourth slice — the rest of the read.**
+- A pasted issue URL from another repo is refused and names that repo. `issue:` is a number in
+  the puck's own repo, so it used to be linked to the issue with the same number there.
+- A new rank is taken against every rank in the status column, the ones a filter hides
+  included, so it no longer lands on a hidden card's rank. Two cards on one rank, an unranked
+  neighbour and an exhausted gap each get their own message.
+- An issue created but not linked is named in the error, so it can be linked by hand or
+  closed instead of left behind unseen.
+- The New puck panel offers only repos with a pucks source.
+
+Every finding of the read is handled; the write path is done.
 
 **The open questions, answered.** (1) `scripts/dep-probe.mjs` tests the client re-derivation
 against the harvester's directly — but nothing checks that every edit *calls* it, which is one of

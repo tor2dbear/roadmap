@@ -39,6 +39,7 @@ async function lift(file, name, scope = {}) {
 
 export async function run() {
   const parseIssue = await lift("app.js", "parseIssue");
+  const issueRepo = await lift("app.js", "issueRepo");
   // `formatValue` is format.js's now — the one encoder the board and the CLI share — and
   // reaches this file through frontmatter.mjs's re-export, so the round trip below uses
   // the real function rather than a lifted copy.
@@ -188,5 +189,25 @@ export async function run() {
     eq(parseIssue("skräp"), null, "text utan siffror avvisas");
     eq(parseIssue("abc123"), null, "och ett tal som sitter fast i text");
     ok(parseIssue("") === null, "tomt avvisas");
+    eq([issueRepo(url), issueRepo("42"), issueRepo(url + "#issuecomment-345")], ["acme/alpha", null, "acme/alpha"],
+      "en URL säger vilket repo den pekar in i, ett nummer gör det inte");
+  }
+
+  group("en ny rang räknas mot hela kolumnen");
+  {
+    const orderBetween = await lift("app.js", "orderBetween", { ORDER_STEP: 10 });
+    const p = (order) => ({ order });
+    // Visible 10 and 30; a filter hides 20. The midpoint of the visible pair is 20 —
+    // the hidden card's rank, and two pucks on one rank have no order between them.
+    eq(orderBetween(p(10), p(30), [10, 20, 30]), { order: 15 }, "inte på ett dolt korts rang");
+    eq(orderBetween(p(10), null, [10, 20]), { order: 15 }, "sist bland de synliga men före ett dolt");
+    eq(orderBetween(null, p(30), [20, 30]), { order: 25 }, "överst bland de synliga, efter ett dolt");
+    eq(orderBetween(null, null, [40]), { order: 30 }, "överst i en kolumn vars rangade alla är dolda");
+    eq(orderBetween(p(10), p(30), [10, 30]), { order: 20 }, "utan dolda kort: mittpunkten som förut");
+    // Two cards on one rank — the harvest's default when nobody ranked them — used to read
+    // as "below an unranked puck", which sent the user looking for a puck with no rank.
+    eq(orderBetween(p(10), p(10), [10, 10]), { why: "tie" }, "två på samma rang säger det");
+    eq(orderBetween(p(null), p(10), [10]), { why: "unranked" }, "under en orangad puck säger det");
+    eq(orderBetween(p(1), p(1 + Number.EPSILON), [1, 1 + Number.EPSILON]), { why: "gap" }, "och när flyttalen tar slut");
   }
 }

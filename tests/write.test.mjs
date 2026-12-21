@@ -385,6 +385,11 @@ export async function run({ open }) {
     ok(gh.log.some((l) => /^POST .*\/issues$/.test(l)) && gh.writes.some((w) => /issue #42/.test(w.message)),
       `issuet skapades och länken försökte skrivas: ${JSON.stringify(gh.log)}`);
     eq(läge, { issue: null, state: null, flaggor: [] }, "länken rullas tillbaka hel, och ingen flagga påstår något om den");
+    // The issue exists on GitHub either way. Rolling back said only why the write failed,
+    // and left an issue nobody had been told about.
+    await p.waitForFunction(() => /#42/.test((document.querySelector(".toast") || {}).textContent || ""), null, { timeout: 5000 }).catch(() => {});
+    const sagt = await p.evaluate(() => (document.querySelector(".toast") || {}).textContent || "");
+    ok(/#42/.test(sagt) && /not linked/.test(sagt), `och säger att #42 finns men inte är länkat: ${sagt}`);
     await open.closeAll();
   }
 
@@ -536,6 +541,80 @@ export async function run({ open }) {
       return { issue: it.issue, state: it.issueState, flaggor: it.signals.map((g) => g.type) };
     });
     eq(läge, { issue: 42, state: "open", flaggor: ["issue-open"] }, "#43 rullas tillbaka till #42, öppet, med sin flagga");
+    await open.closeAll();
+  }
+
+  group("en issue-länk till ett annat repo kopplas inte");
+  {
+    // `issue:` is a number in the puck's own repo. A URL to acme/beta's #12 was stored as
+    // `12` on an acme/alpha puck — which names acme/alpha's #12, a different issue.
+    const gh = githubStub();
+    const p = await open("#alpha/a-now", { token: true, github: gh.handler });
+    await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+    await p.locator("button:visible", { hasText: /^Link issue$/ }).first().click();
+    await p.waitForSelector(".fp-search", { state: "visible" });
+    await p.locator(".fp-search").fill("https://github.com/acme/beta/issues/12");
+    await p.keyboard.press("Enter");
+    await p.waitForTimeout(800);
+    const läge = await p.evaluate(() => ({
+      issue: window.__ROADMAP__.items.find((i) => i.slug === "a-now").issue,
+      sagt: (document.querySelector(".toast") || {}).textContent || "",
+    }));
+    eq([läge.issue, gh.writes.length], [null, 0], "ingenting länkas och ingenting skrivs");
+    ok(/acme\/beta/.test(läge.sagt), `och det säger vilket repo länken pekar in i: ${läge.sagt}`);
+    if (!(await p.locator(".fp-search:visible").count())) await p.locator("button:visible", { hasText: /^Link issue$/ }).first().click();
+    await p.waitForSelector(".fp-search", { state: "visible" });
+    await p.locator(".fp-search").fill("https://github.com/ACME/Alpha/issues/12");
+    await p.keyboard.press("Enter");
+    await untilFileRequests(gh, 2);
+    eq(await p.evaluate(() => window.__ROADMAP__.items.find((i) => i.slug === "a-now").issue), 12,
+      "en länk in i pucken eget repo, i annan skiftning, länkas som förut");
+    await open.closeAll();
+  }
+
+  group("New puck erbjuder bara repon där en puck kan skapas");
+  {
+    // A checklist source reads one file; a puck written into that repo commits and is gone
+    // at the next harvest. ＋ Add puck already refused it; the panel listed it, and as the
+    // first source it was even the default.
+    const gh = githubStub();
+    const data = (d) => {
+      d.sources.unshift({ repo: "acme/lista", name: "Lista", color: "#777777", adapter: "checklist", path: null, branch: "main", count: 0 });
+      return d;
+    };
+    const p = await open("", { token: true, github: gh.handler, data });
+    await p.locator("button[aria-label='New puck']:visible").first().click();
+    await p.waitForSelector(".token-panel");
+    const förvalt = await p.locator(".token-panel .pick-chip").first().textContent();
+    await p.locator(".token-panel .pick-chip").first().click();
+    await p.waitForSelector(".pick-mi");
+    const val = await p.locator(".pick-mi").allTextContents();
+    ok(!/Lista/.test(förvalt), `förvalet är inte checklist-källan: ${förvalt}`);
+    ok(val.length > 0 && !val.some((t) => /Lista/.test(t)), `och den finns inte bland valen: ${JSON.stringify(val)}`);
+    await open.closeAll();
+  }
+
+  group("sökrutans New puck och panelen den öppnar nämner samma repo");
+  {
+    // Scoped to a checklist repo, the search box's create row said "New puck · Lista" — a
+    // repo that cannot hold a puck — while the panel it opened had quietly switched to
+    // another. Two functions decided the default; now one does, and it never picks Lista.
+    const gh = githubStub();
+    const data = (d) => {
+      d.sources.unshift({ repo: "acme/lista", name: "Lista", color: "#777777", adapter: "checklist", path: null, branch: "main", count: 0 });
+      return d;
+    };
+    const p = await open("?q=repo%3Aacme%2Flista", { token: true, github: gh.handler, data });
+    await p.keyboard.press("Meta+k");
+    await p.waitForTimeout(250);
+    await p.keyboard.type("Helt ny idé");
+    await p.waitForSelector(".suggest-create .suggest-hint");
+    const raden = (await p.locator(".suggest-create .suggest-hint").textContent()).replace(/^New puck · /, "");
+    await p.locator(".suggest-create").dispatchEvent("pointerdown");
+    await p.waitForSelector(".token-panel");
+    const panelen = (await p.locator(".token-panel .pick-chip").first().textContent()).trim();
+    eq(raden, panelen, "raden och panelen säger samma repo");
+    ok(!/Lista/.test(raden), `och det är inte checklist-källan: ${raden}`);
     await open.closeAll();
   }
 }
