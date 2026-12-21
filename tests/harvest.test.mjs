@@ -22,7 +22,8 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 // all run for real.
 const puck = (o) => {
   const fm = ["---", `title: ${o.title || o.slug}`, `status: ${o.status || "next"}`,
-    "updated: 2026-09-01"];
+    `updated: ${o.updated || "2026-09-01"}`];
+  if (o.created) fm.push(`created: ${o.created}`);
   if (o.parent) fm.push(`parent: ${o.parent}`);
   if (o.order != null) fm.push(`order: ${o.order}`);
   if (o.issue != null) fm.push(`issue: ${o.issue}`);
@@ -256,5 +257,18 @@ export async function run() {
     const med = await harvest([{ slug: "x" }], { items: [], sources: [] }, { tystAdapter: "checklist" });
     const lista = med.sources.find((s) => s.repo === "acme/tyst") || {};
     eq(lista.path, null, "en checklist-källa har ingen puckmapp");
+  }
+
+  group("ett datum som inte är ett datum är inget datum");
+  {
+    // `updated` och `created` jämförs som strängar. Ett handskrivet `3 nov 2026` sorterades
+    // efter varje ISO-datum — tavlans senast ändrade puck — och räknades aldrig som inaktuellt.
+    const by = await harvest([
+      { slug: "fel", updated: "3 nov 2026", created: "igår" },
+      { slug: "rätt", updated: "2026-11-03", created: "2026-10-01" },
+    ]);
+    eq([by.fel.updated, by.rätt.updated], ["", "2026-11-03"], "ett felstavat updated blir inget, ett riktigt står kvar");
+    ok(by.fel.created !== "igår", `ett felstavat created ersätts (av git, eller inget): ${by.fel.created}`);
+    eq(by.rätt.created, "2026-10-01", "ett riktigt created står kvar");
   }
 }

@@ -846,6 +846,19 @@ no new branch in the query language, the tray or the chip row.
   **in the absence of a choice, never over one**, which is `autoDateField`'s rule one storey
   up. The proposal therefore rides in the link as `group=none` alone, since it follows from
   the grouping rather than from anything stored.
+- **…and since the grouping-and-ordering review, every grouping but `status` proposes it.**
+  `none` was alone on the reasoning that it is the one that takes the columns away, but an
+  agent, repo, priority, target or parent column takes the *status* columns away just as much.
+  Grouped by agent with the archive on, a `done` puck ranked 5 led the `design` queue above
+  the work in progress. A parent's parts were also drawn in a different order in the tree
+  than on the parent's own page, where `childItems` reads status first. So each of those
+  groups carries `sort: STATUS_FIRST` — `status,order,updated`, keeping the newest-first
+  default for the pucks nobody ranked, or the inbox (drawn as `repo`) turned alphabetical.
+  Only `status` keeps `order,updated`, the one grouping where `order` sits inside the column
+  it was written for. A proposal belongs to the grouping that is *drawn*, so both the URL
+  reader and `effectiveParams` ask it after the view has settled the fallback. Nothing is lost by it:
+  dragging to a rank needs `order` at the head of the chain *and* status columns, so it was
+  never offered under these groupings, and an explicit chain still wins over the proposal.
 - **The absence is `null`, not `DEFAULT_SORT`** — and getting that wrong is what a reviewer
   caught. `props` two keys up has drawn this distinction since it was written (`null` = no
   choice, an empty Set = the empty choice); `sort` spelled its absence as the default chain,
