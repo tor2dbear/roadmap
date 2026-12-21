@@ -146,4 +146,41 @@ export async function run({ open }) {
     eq((await läge(p)).chips, [], "repo:alpha syns i sidomenyn, inte som chip");
     await open.closeAll();
   }
+
+  group("⌘K visar citerad text som citerad text");
+  {
+    // Rutan visade `"-wip"` som `-wip`, och nästa tangent läste det som en negation.
+    const p = await open(q('"-wip"'));
+    await p.keyboard.press("Control+k");
+    await p.waitForTimeout(250);
+    eq(await p.evaluate(() => document.getElementById("search").value), '"-wip"', "rutan stavar texten som text");
+    await p.keyboard.press("End");
+    await p.keyboard.type(" ");
+    await p.waitForTimeout(300);
+    eq((await läge(p)).q, '"-wip"', "och frågan är fortfarande text efter ett mellanslag");
+    await open.closeAll();
+  }
+
+  group("en plats får ett chip när sidomenyn inte trycker ned någon rad");
+  {
+    // Ett kortnamn skrivet i ⌘K pressar ingen rad (raden pressas bara av owner/namn), och
+    // en disciplin vars puckar alla landat har ingen rad alls.
+    const kort = await open("");
+    await kort.keyboard.press("Control+k");
+    await kort.waitForTimeout(250);
+    await kort.keyboard.type("repo:alpha");
+    await kort.waitForTimeout(300);
+    await kort.keyboard.press("Escape");
+    await kort.waitForTimeout(200);
+    const s = await kort.evaluate(() => ({
+      q: new URLSearchParams(location.search).get("q"),
+      tryckt: document.querySelectorAll('.chip.repo[aria-pressed="true"]').length,
+      chips: document.querySelectorAll(".fchip-label").length,
+    }));
+    ok(s.tryckt > 0 || s.chips > 0, `filtret syns någonstans: ${JSON.stringify(s)}`);
+    await open.closeAll();
+    const p = await open(q("agent:backend"), { data: (d) => { d.items.forEach((i) => { if (i.agent === "backend") i.status = "done"; }); return d; } });
+    ok((await läge(p)).chips.length > 0, "agent:backend utan levande puckar syns som chip");
+    await open.closeAll();
+  }
 }

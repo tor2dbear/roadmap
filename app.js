@@ -811,12 +811,16 @@
   }
 
   function quoted(v) { return /\s/.test(v) ? '"' + v + '"' : v; }
+  // How free text is spelled so it reads back as text: quoted when it would otherwise be
+  // a field (`a:b`), a negation (`-x`) or two words. One rule, for the query and for the
+  // palette's box, which re-parses what it shows on the next keystroke.
+  function textSpelling(v) { return /[\s:"]|^-/.test(v) ? '"' + v + '"' : v; }
   function serializeTerms(terms) {
     return terms.map(function (t) {
       var p = t.neg ? "-" : "";
       // Text that would read back as something else — a field (`a:b`) or a negation (`-x`)
       // — is quoted, which is what keeps it text (see `tokenize`).
-      if (t.field === "text") return p + (/[\s:"]|^-/.test(t.values[0]) ? '"' + t.values[0] + '"' : t.values[0]);
+      if (t.field === "text") return p + textSpelling(t.values[0]);
       if (t.field === "is") return p + "is:" + t.values.join(",");
       if (t.field === "has") return p + "has:" + t.values[0];
       // `quoted` here too, and not only on the branches below. A date value is the one
@@ -976,6 +980,13 @@
   function queryText() {
     return parseQuery(state.query).filter(function (t) { return t.field === "text" && !t.neg; })
       .map(function (t) { return t.values[0]; }).join(" ");
+  }
+  // The same text as the palette's box shows it — spelled, so that the next keystroke,
+  // which re-parses the box, reads it back as text: `"-wip"` shown bare as `-wip` became
+  // "everything without wip" after one space.
+  function queryTextSpelled() {
+    return parseQuery(state.query).filter(function (t) { return t.field === "text" && !t.neg; })
+      .map(function (t) { return textSpelling(t.values[0]); }).join(" ");
   }
 
   // ── the URL: the query's third face ─────────────────────────────────────────
@@ -8569,7 +8580,7 @@
     // walk out of the palette into it.
     popCmdkLayer = pushLayer([cmdkOverlay]);
     paletteBase = parseQuery(state.query).filter(function (t) { return t.field !== "text"; });
-    searchInput.value = queryText();
+    searchInput.value = queryTextSpelled();
     updateSearchClear();
     searchInput.focus();
     searchInput.select();
@@ -9000,13 +9011,18 @@
   // Set this section to exactly `next`, as one term. Written by rebuild rather than by
   // edit-in-place: a query that already spread the section over several terms (an old
   // link, a typed query) is consolidated on the first tick instead of growing a fourth.
-  function setSectionValues(f, next, neg) {
+  function setSectionValues(f, next, neg, tick) {
     var terms = parseQuery(state.query);
     // A term that also carries values this section does not own — `is:stale,member`,
     // from a link or a saved view — is one OR, and splitting it made the leftover a
     // conjunct: ticking `parent` gave `is:stale is:member,parent`, which matches nothing.
     // Such a term is edited where it stands, so the OR stays one OR.
-    var mixed = terms.filter(function (t) {
+    // Only for a tick, which widens within its section. `hideColumnTerm` narrows ("only
+    // members"), and folded into an OR it hid nothing: `is:stale,standalone` became
+    // `is:stale,member`, which still matched the column it was hiding. (No column is an
+    // `is:` bucket today — a hierarchy does not group columns — so nothing can fell this
+    // guard; it holds the rule for the day one is again.)
+    var mixed = tick && terms.filter(function (t) {
       return termInSection(t, f, neg) && t.values.some(function (v) { return !ownsState(f, v); });
     })[0];
     if (mixed) {
@@ -9041,7 +9057,7 @@
     if (!f.states) return toggleFilterValue(f.key, value, neg);
     var cur = sectionValues(f, neg);
     var at = cur.indexOf(value);
-    setSectionValues(f, at === -1 ? cur.concat([value]) : cur.filter(function (v) { return v !== value; }), neg);
+    setSectionValues(f, at === -1 ? cur.concat([value]) : cur.filter(function (v) { return v !== value; }), neg, true);
   }
   // Can this value match anything at all in this view? One that can't is a trap: it
   // commits, the board empties, and nothing says why. In Inbox that was every status
@@ -9840,12 +9856,16 @@
       return Object.keys(trayColumns.keys).some(function (k) { return valueNamesColumn(g, v, k); });
     });
   }
+  // Asked of what the sidebar actually draws and presses, not of the data: a repo row is
+  // pressed only by its exact `owner/name` (a short name typed in ⌘K presses nothing),
+  // and an agent row is drawn only while the queue has live pucks (`placeCounts`).
   function placeShown(t, terms) {
     var same = terms.filter(function (u) { return !u.neg && u.field === t.field; }).length;
     if (same > 1) return false;
+    var live = t.field === "agent" ? placeCounts().agent : null;
     return t.values.every(function (v) {
-      if (t.field === "repo") return !!resolveRepo(v);
-      return DATA.items.some(function (it) { return it.agent && lower(it.agent) === v; });
+      if (t.field === "repo") return DATA.sources.some(function (s) { return lower(s.repo) === v; });
+      return Object.keys(live).some(function (a) { return lower(a) === v; });
     });
   }
   function chipsData() {
