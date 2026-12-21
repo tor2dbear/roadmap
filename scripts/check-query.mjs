@@ -96,6 +96,8 @@ const CORPUS = [
   // field that names no value at all.
   "target:=>2026", "updated:==x", "target:=<=2026-01-01", "tag:,", "-owner:,",
   'say "hi" now', "a:b:c", "Hello, world", "\t", "  ", "",
+  // Quoted text that looks like a field or a negation, from the filter-surface review.
+  '"status: now"', '"-x"', '-"a:b"', '"a:b"', 'owner:@x', '-"x" tag:ui',
 ];
 
 const ATOMS = [
@@ -197,6 +199,14 @@ const MEANS = [
   // An unknown field is free text, not a dropped term.
   ["nope:x", [["text", "has", ["nope:x"], false]]],
   ["is:nope", [["text", "has", ["is:nope"], false]]],
+  // Quotes at the start make text, whatever it looks like. Parsed as a field term,
+  // `"status: now"` was `status:" now"` and emptied the board.
+  ['"status: now"', [["text", "has", ["status: now"], false]]],
+  ['"-x"', [["text", "has", ["-x"], false]]],
+  ['-"a:b"', [["text", "has", ["a:b"], true]]],
+  ['tag:"two words"', [["tag", "in", ["two words"], false]]],
+  // The board writes owners as `@name`; the query takes that spelling too.
+  ["owner:@TorB", [["owner", "in", ["torb"], false]]],
 ];
 for (const [q, want] of MEANS) {
   const got = G.parseQuery(q).map((t) => [t.field, t.op, t.values, !!t.neg]);
