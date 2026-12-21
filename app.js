@@ -3696,6 +3696,24 @@
     // A panel opened later closes every surface first (`closeSurfaces`), so a panel that
     // was already up when this one opened is beneath it, and Escape here is ours.
     var overPanel = anyModalOpen();
+    // A popover is a layer above the page, and a wheel over it is its own. Where nothing in
+    // it can take the wheel, the browser chains the gesture to a scroller below — and
+    // Chromium 161 does that by itself, before any listener runs: three notches over the
+    // Display menu scrolled the list 300px behind it, which the chrome forwarder's own
+    // `.pop` check could not stop. So the popover refuses a wheel it cannot use. A part
+    // of it that can scroll that way (a capped list, a capped shell) keeps the gesture.
+    if (!phone) root.addEventListener("wheel", function (e) {
+      if (e.ctrlKey) return; // zoom is the page's, not ours
+      for (var n = e.target; n && n.nodeType === 1; n = n.parentElement) {
+        var cs = getComputedStyle(n);
+        if (e.deltaY && /auto|scroll/.test(cs.overflowY) && n.scrollHeight > n.clientHeight + 1 &&
+          (e.deltaY < 0 ? n.scrollTop > 0 : n.scrollTop < n.scrollHeight - n.clientHeight - 1)) return;
+        if (e.deltaX && /auto|scroll/.test(cs.overflowX) && n.scrollWidth > n.clientWidth + 1 &&
+          (e.deltaX < 0 ? n.scrollLeft > 0 : n.scrollLeft < n.scrollWidth - n.clientWidth - 1)) return;
+        if (n === root) break;
+      }
+      e.preventDefault();
+    }, { passive: false });
 
     function close() {
       if (closed) return;
