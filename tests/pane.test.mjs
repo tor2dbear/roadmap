@@ -41,6 +41,26 @@ export async function run({ open }) {
     await open.closeAll();
   }
 
+  group("återställd text som lämnas igen behåller sin varning");
+  {
+    // Texten sparades om med tavlans brödtext som bas. Nästa gång saknades "the puck's
+    // text changed since you wrote it", och Save skrev över en text ingen hade sett.
+    const p = await open("#alpha/a-now", { token: true, github: githubStub().handler });
+    await p.waitForTimeout(300);
+    await p.evaluate(() => sessionStorage.setItem("roadmap-unsaved-body:alpha/a-now", JSON.stringify({ text: "Min text", base: "En äldre brödtext" })));
+    const not = async () => {
+      await p.locator('.card[data-id="alpha/a-now"]').click().catch(() => {});
+      await p.waitForTimeout(300);
+      await p.locator("#detailContent .body-edit").click();
+      return p.evaluate(() => (document.querySelector(".body-edit-note") || {}).textContent || "");
+    };
+    ok(/changed since you wrote it/.test(await not()), "varningen visas första gången");
+    await p.goBack();
+    await p.waitForTimeout(300);
+    ok(/changed since you wrote it/.test(await not()), "och igen efter att pucken lämnats");
+    await open.closeAll();
+  }
+
   group("en uppdatering av pucken behåller fliken och platsen");
   {
     // Behörighetsfrågan vid start, och varje redigering, ritade om pucken från början:

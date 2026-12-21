@@ -420,8 +420,10 @@
       // nothing to close it rescanned to the end of the paragraph — 8 s on a 200 KB body
       // of `[a`, and an issue body or comment arrives through the same renderer. A NUL is
       // a held code span, which inside a URL put `<code>` markup into the href; a space
-      // ends a URL (a `"title"` used to be swallowed into it), and so does a paren.
-      .replace(/(^|[^!])\[([^\[\]]{1,1000})\]\((https?:[^()\s\u0000]{1,2000})\)/g, function (_, pre, t, u) { return pre + hold(mdLink(u, mdEmphasis(t))); })
+      // ends a URL, and a `"title"` after it (`&quot;` by now: esc ran first) is read and dropped (it used to be swallowed
+      // into the href). One level of balanced parens stays in — `…/wiki/Foo_(bar)` — and
+      // since a `(` must close before the next one, the scan cannot run on past it.
+      .replace(/(^|[^!])\[([^\[\]]{1,1000})\]\((https?:(?:[^()\s\u0000]|\([^()\s\u0000]{0,500}\)){1,2000})(?:\s+&quot;[^&\n]{0,300}&quot;)?\)/g, function (_, pre, t, u) { return pre + hold(mdLink(u, mdEmphasis(t))); })
       // A bare URL is a link everywhere else a reader meets one. Trailing sentence
       // punctuation is left outside the link; parens are not part of a URL here.
       .replace(/(^|[\s(>])(https?:\/\/[^\s<>()\u0000]*[^\s<>().,;:!?\u0000])/g, function (_, pre, u) { return pre + hold(mdLink(u, u)); });
@@ -5084,7 +5086,7 @@
   // that puck.
   function keepOpenEditor() {
     var ta = detailContent && detailContent.querySelector(".body-editor");
-    if (ta && currentDetailItem && ta.value !== ta.startedFrom) keepUnsaved(currentDetailItem, ta.value, ta.startedFrom);
+    if (ta && currentDetailItem && ta.value !== ta.startedFrom) keepUnsaved(currentDetailItem, ta.value, ta.base);
   }
   function openDetail(item) {
     paneRefs();
@@ -11780,8 +11782,13 @@
     // What the edit starts from is what the save checks the file against: the board's
     // body, never the text restored below, which is the user's and not the file's.
     var startedFrom = item.body || "";
-    ta.startedFrom = startedFrom; // for `closeDetail`, which may close the puck around it
+    ta.startedFrom = startedFrom; // for `keepOpenEditor`, which may close the puck around it
     var unsaved = readUnsaved(item);
+    // …and the body the text was *written against*, which for restored text is the base it
+    // was kept with, not the board's body now. Kept again with the board's body as its base,
+    // a restored text lost its "the puck's text changed since you wrote it" warning on the
+    // next open, and Save then replaced text its writer had never seen.
+    ta.base = unsaved ? unsaved.base : startedFrom;
     ta.value = unsaved ? unsaved.text : startedFrom;
     // Restored text written against a body that has since changed: saving it replaces the
     // newer text, so that is said where the Save button is, not in a toast that goes away.

@@ -198,11 +198,20 @@ export async function run() {
     }
   }
 
+  group("en länk med parentes eller titel är fortfarande en länk");
+  {
+    // Gränserna ovan fick inte kosta det här: Wikipedias URL:er har parenteser.
+    const w = renderMd("[spec](https://en.wikipedia.org/wiki/Foo_(bar))");
+    ok(/href="https:\/\/en\.wikipedia\.org\/wiki\/Foo_\(bar\)"[^>]*>spec</.test(w), `parentesen hör till URL:en: ${w}`);
+    const t = renderMd('[x](https://a.se "titel")');
+    ok(/href="https:\/\/a\.se"[^>]*>x</.test(t), `titeln läses och släpps: ${t}`);
+  }
+
   group("en kropp utan avslutade länkar renderas i linjär tid");
   {
     // Varje `[` utan stängning skannade till styckets slut: 8 s för 200 KB `[a`, 40 s för
     // 1 MB `[a](https:` — och issue-kroppar och kommentarer går genom samma renderare.
-    for (const [namn, bit, n] of [["[a", "[a", 100000], ["[a](https:", "[a](https:", 100000]]) {
+    for (const [namn, bit, n] of [["[a", "[a", 100000], ["[a](https:", "[a](https:", 100000], ["[a](https:(", "[a](https:(", 100000], ['[a](https://x "', '[a](https://x "', 100000]]) {
       const t = Date.now();
       renderMd(bit.repeat(n));
       const ms = Date.now() - t;
