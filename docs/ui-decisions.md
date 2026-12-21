@@ -1411,6 +1411,16 @@ never whether display can be per view but why only the saved ones had it.
 - **A view you have never set up opens at the defaults, not at the last view's.**
   Inheritance would be softer and still contagious, and worst on a first visit — the one
   time nothing on screen can correct you.
+- **The store is shared by every tab, so a write reads it first.** Cached at load and written
+  back whole, it let one tab erase what another had just stored for a different view.
+  `rememberDisplay` re-reads before it writes, and a `storage` event drops the cache. Only the
+  view being written is touched (`tests/memory.test.mjs`).
+- **Leaving a saved view for the plain board lands in the built-in view's memory**, laid over
+  the defaults the moment `fromView` is cleared. Otherwise the saved view's board stayed on
+  screen and the next knob stored it as the built-in view's whole memory.
+- **A link lands in a saved view only if it names every parameter of that view itself.**
+  Matching the board after the memory was laid over it let your own Ready memory complete a
+  saved view, so `?view=ready` landed you in it.
 - **One store, `roadmap-display`, an object keyed by view.** One key per view *and* setting
   is a lot of keys; this is one thing to read and one to migrate. The old flat keys
   (`roadmap-group`, `roadmap-sort`, …) are read once into `all` — that is the view they
