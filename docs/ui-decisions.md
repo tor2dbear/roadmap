@@ -24,7 +24,10 @@ Reported from a phone with the margins drawn on, and it was two faults in one: t
 was a row *inside the body* labelled with the level you were standing in — which reads "you
 are here", not "go back" — and its label could never line up with the rows beneath it,
 because it sits one chevron in. Calling it is what a builder does after clearing the body;
-omitting the title means level one, and the surface's own name comes back.
+omitting the title means level one, and the surface's own name comes back. And Escape takes
+the same way back: a level with an `onBack` is one Escape from the level above it, and only
+level one closes the surface. It closed the whole surface from level two once, so the key and
+the chevron said different things (the filter-surface review, `tests/filterpanel.test.mjs`).
 
 - **One text column through the whole surface.** Measured at 390px before: the picker's
   values at 22, the sort chain's field names at 37, the action rows' icons at 22 — three
