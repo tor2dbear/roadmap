@@ -1072,7 +1072,11 @@
     // URL and lit the Display dot while all seven rows stood open — a parameter claiming a
     // fold nobody can see, undo, or have made. Same sentence as the line above it.
     if (o.collapsed && headlessGroup(o.group)) delete o.collapsed;
-    if (o.sort === proposedSort(o.group || DISPLAY_DEFAULTS.group)) delete o.sort;
+    // The grouping that is *drawn*, which is what proposes: `eff`, not the stored name. A
+    // view whose status axis is one column (the inbox) draws `repo`, and since `repo` and
+    // `status` propose different chains, asking the stored name dropped a chosen
+    // `order,updated` from the inbox's link and kept the proposal as if it were a choice.
+    if (o.sort === proposedSort(eff(o.group || DISPLAY_DEFAULTS.group))) delete o.sort;
     return o;
   }
   function viewParamObject() {
@@ -1469,9 +1473,13 @@
       var gkeys = parseSortKeys(got.sort);
       state.sort = gkeys.length ? serializeSort(gkeys) : null;
     }
-    normalizeSort();
     if (got.view) got.view = canonicalView(got.view);
     if (VIEWS[got.view]) state.focus = got.view;
+    // After the view, because the view is part of what proposes: the inbox has one status
+    // column and draws `repo`, whose proposal is not `status`'s. Normalised before the
+    // view was read, a chosen `order,updated` in `?view=inbox` was compared with the
+    // all-pucks board's proposal, matched it, and was dropped as though it were no choice.
+    normalizeSort();
     if (!got.q) return;
     // Nothing to hand back to anyone: `?q=` is the store. The sidebar rows read it for
     // their pressed state, the panel reads it for its values, and the chip row skips
@@ -5237,7 +5245,12 @@
       return rank ? rank(a) - rank(b) : a.localeCompare(b);
     });
   }
-  var STATUS_FIRST = "status,order";
+  // Status, then rank inside it, then the board's own default — `updated`, newest first —
+  // for the pucks nobody ranked. Without that last key they fell through to `title`, and
+  // the inbox (`repo`, by fallback), where hardly anything carries an `order`, went from
+  // most recently touched first to alphabetical. (`none` keeps its own `status,order`,
+  // which has been its link spelling since it shipped.)
+  var STATUS_FIRST = "status,order,updated";
   var GROUPS = table({
     // No grouping at all: one bucket, no heading. **First in the table, which is what the
     // menus read** — both the Display list and ⌘K walk `Object.keys(GROUPS)`. "None" is the
@@ -5270,7 +5283,7 @@
       // puck ranked 5 led the `design` queue above the `now` work, and a parent's parts
       // read one order in the tree and another on its own page (`childItems`, status
       // first). Only `status` keeps `order` inside the column it was written for.
-      sort: STATUS_FIRST,
+      sort: "status,order",
     },
     status: {
       label: "Status",

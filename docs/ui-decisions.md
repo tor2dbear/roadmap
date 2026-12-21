@@ -852,8 +852,11 @@ no new branch in the query language, the tray or the chip row.
   Grouped by agent with the archive on, a `done` puck ranked 5 led the `design` queue above
   the work in progress. A parent's parts were also drawn in a different order in the tree
   than on the parent's own page, where `childItems` reads status first. So each of those
-  groups carries `sort: STATUS_FIRST`, and only `status` keeps `order,updated`, the one
-  grouping where `order` sits inside the column it was written for. Nothing is lost by it:
+  groups carries `sort: STATUS_FIRST` — `status,order,updated`, keeping the newest-first
+  default for the pucks nobody ranked, or the inbox (drawn as `repo`) turned alphabetical.
+  Only `status` keeps `order,updated`, the one grouping where `order` sits inside the column
+  it was written for. A proposal belongs to the grouping that is *drawn*, so both the URL
+  reader and `effectiveParams` ask it after the view has settled the fallback. Nothing is lost by it:
   dragging to a rank needs `order` at the head of the chain *and* status columns, so it was
   never offered under these groupings, and an explicit chain still wins over the proposal.
 - **The absence is `null`, not `DEFAULT_SORT`** — and getting that wrong is what a reviewer

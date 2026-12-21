@@ -114,4 +114,30 @@ export async function run({ open, origin }) {
       await open.closeAll();
     }
   }
+
+  group("inkorgen behåller både nyast först och en vald ordning");
+  {
+    // Inkorgen har en statuskolumn och ritas därför grupperad efter repo. När repo började
+    // föreslå status före plats föll pucker utan plats igenom till titeln — inkorgen blev
+    // alfabetisk i stället för senast ändrad först.
+    const inkorg = (d) => {
+      const ny = (slug, title, updated) => Object.assign(structuredClone(d.items.find((i) => i.slug === "a-inbox")),
+        { id: "alpha/" + slug, slug, title, updated, order: null, sourcePath: "roadmap/" + slug + ".md" });
+      d.items = d.items.filter((i) => i.status !== "inbox")
+        .concat([ny("i-zeta", "Zeta", "2026-12-20"), ny("i-alpha", "Alpha", "2026-12-01"), ny("i-mid", "Mid", "2026-11-01")]);
+      d.total = d.items.length;
+      return d;
+    };
+    const p = await open("?view=inbox&layout=list", { data: inkorg });
+    eq(await p.evaluate(() => [...document.querySelectorAll("#board [data-id]")].map((e) => e.textContent.match(/Zeta|Alpha|Mid/)[0])),
+      ["Zeta", "Alpha", "Mid"], "senast ändrad först bland de orangade, inte i bokstavsordning");
+    // …och en ordning man väljer där står kvar i länken. Länken jämförde valet med vad
+    // *status* föreslår, fast det är repo som ritas, och strök det som om det vore förslaget.
+    await p.goto(p.url().replace(/\?.*$/, "") + "?view=inbox&layout=list&sort=order,updated");
+    await p.waitForSelector(".board", { state: "attached" });
+    await p.waitForTimeout(200);
+    ok(/[?&]sort=order(%2C|,)updated/.test(await p.evaluate(() => location.search)),
+      `en vald ordning i inkorgen står kvar i länken: ${await p.evaluate(() => location.search)}`);
+    await open.closeAll();
+  }
 }

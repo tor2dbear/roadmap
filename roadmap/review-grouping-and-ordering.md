@@ -61,7 +61,10 @@ A cold read of both sections found no partition break and no NaN or inconsistent
 `null`, and `title` closes it. It did find:
 
 - **Fixed:** every grouping but `status` sorted by `order` across statuses — the two axes
-  conflated. They all propose `status,order` now (see `docs/ui-decisions.md`).
+  conflated. They all propose `status,order,updated` now (see `docs/ui-decisions.md`). The
+  review of that change found that the URL reader and `effectiveParams` judged a chosen
+  ordering against the stored grouping rather than the drawn one, which in the inbox
+  dropped a chosen `order,updated` from its link. Both now ask the drawn grouping.
 - **Fixed:** `updated` and `created` were not checked at harvest, so `updated: 3 nov 2026`
   sorted as the newest puck on the board and never went stale. Both go through
   `normalizeDate`, as `target` does.
