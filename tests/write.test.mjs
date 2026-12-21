@@ -593,4 +593,28 @@ export async function run({ open }) {
     ok(val.length > 0 && !val.some((t) => /Lista/.test(t)), `och den finns inte bland valen: ${JSON.stringify(val)}`);
     await open.closeAll();
   }
+
+  group("sökrutans New puck och panelen den öppnar nämner samma repo");
+  {
+    // Scoped to a checklist repo, the search box's create row said "New puck · Lista" — a
+    // repo that cannot hold a puck — while the panel it opened had quietly switched to
+    // another. Two functions decided the default; now one does, and it never picks Lista.
+    const gh = githubStub();
+    const data = (d) => {
+      d.sources.unshift({ repo: "acme/lista", name: "Lista", color: "#777777", adapter: "checklist", path: null, branch: "main", count: 0 });
+      return d;
+    };
+    const p = await open("?q=repo%3Aacme%2Flista", { token: true, github: gh.handler, data });
+    await p.keyboard.press("Meta+k");
+    await p.waitForTimeout(250);
+    await p.keyboard.type("Helt ny idé");
+    await p.waitForSelector(".suggest-create .suggest-hint");
+    const raden = (await p.locator(".suggest-create .suggest-hint").textContent()).replace(/^New puck · /, "");
+    await p.locator(".suggest-create").dispatchEvent("pointerdown");
+    await p.waitForSelector(".token-panel");
+    const panelen = (await p.locator(".token-panel .pick-chip").first().textContent()).trim();
+    eq(raden, panelen, "raden och panelen säger samma repo");
+    ok(!/Lista/.test(raden), `och det är inte checklist-källan: ${raden}`);
+    await open.closeAll();
+  }
 }

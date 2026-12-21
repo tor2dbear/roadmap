@@ -8080,12 +8080,25 @@
   // span all items — clicking jumps to any card, even one the board is hiding.
   // Where a ⌘K quick-capture lands: the single scoped repo if you're in one,
   // else this board's own aggregator repo, else the first source.
+  // The repo a new puck goes to when nobody picked one. Only a repo with a pucks source
+  // can hold one — a checklist or prose source reads one file, and a puck written there
+  // is gone at the next harvest — so a scoped or aggregator repo that is neither falls
+  // through to the first repo that is. One answer, for the search box's "New puck · <repo>"
+  // and the panel it opens alike.
+  function creatableRepo(repo) {
+    var src = repo && sourceOf(repo);
+    return !!src && src.adapter === "pucks";
+  }
   function defaultCaptureRepo() {
     var scoped = placeValues("repo");
-    if (scoped.length === 1) return resolveRepo(scoped[0]) || scoped[0];
+    if (scoped.length === 1) {
+      var picked = resolveRepo(scoped[0]) || scoped[0];
+      if (creatableRepo(picked)) return picked;
+    }
     var agg = aggregatorRepo();
-    if (agg && DATA.sources.some(function (s) { return s.repo === agg; })) return agg;
-    return DATA.sources[0] && DATA.sources[0].repo;
+    if (creatableRepo(agg)) return agg;
+    var first = DATA.sources.filter(function (s) { return creatableRepo(s.repo); })[0];
+    return first ? first.repo : null;
   }
   // ⌘K is a command palette, not just search: actions (create, views, settings,
   // theme, account) alongside pucks and tag filters. Each action carries its own
@@ -8174,7 +8187,8 @@
     });
     var out = matchedCmds.concat(tags).concat(starts.concat(contains).slice(0, 6));
     // Quick-capture: type a line → create an inbox stub straight from ⌘K.
-    if (ghToken() && raw) out.push({ __create: true, title: raw });
+    // Only where a puck can be created: with no pucks source there is nowhere to put one.
+    if (ghToken() && raw && defaultCaptureRepo()) out.push({ __create: true, title: raw });
     return out;
   }
 
@@ -11932,12 +11946,14 @@
     // since a repo can be listed more than once.
     var seen = dict();
     var creatable = DATA.sources.filter(function (s) {
-      if (seen[s.repo] || !sourceOf(s.repo) || sourceOf(s.repo).adapter !== "pucks") return false;
+      if (seen[s.repo] || !creatableRepo(s.repo)) return false;
       seen[s.repo] = 1;
       return true;
     });
-    var defRepo = preset.repo || defaultCaptureRepo() || (creatable[0] && creatable[0].repo);
-    if (!seen[defRepo] && creatable.length) defRepo = creatable[0].repo;
+    // A preset repo comes from a column or a parent; one that cannot hold a puck gives way
+    // to the same default the search box names.
+    var defRepo = creatableRepo(preset.repo) ? preset.repo : defaultCaptureRepo();
+    if (!defRepo) { close(); toast("✗ No source here can hold a new puck — only a pucks source can", true); return; }
     // The last native <select> in the app. Same reason as the Display menu's two: on
     // iOS it draws the system wheel, and a focused native field drags the 16px zoom
     // floor along with it. The value lives in a variable now instead of in the DOM.
