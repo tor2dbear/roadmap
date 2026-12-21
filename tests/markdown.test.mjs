@@ -186,4 +186,36 @@ export async function run() {
     // beviset för att esc() kommer först.
     ok(flat.includes("&lt;!--"), "en HTML-kommentar renderas som text");
   }
+
+  group("en kodsnutt i en URL hamnar inte i länkens href");
+  {
+    // Kodsnuttar parkeras som \0n\0 innan länkarna läses, och URL-klasserna släppte
+    // igenom NUL: href blev `https://a<code>b</code>`. Inte exploaterbart, men trasigt.
+    for (const md of ["[x](https://a`b`)", "se https://a.se/`b` här", "[x](https://a.se \"titel\")"]) {
+      const h = renderMd(md);
+      const hrefs = [...h.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+      ok(hrefs.every((u) => !/[<>\s]|&lt;|&quot;/.test(u)), `${md} → ${JSON.stringify(hrefs)}`);
+    }
+  }
+
+  group("en länk med parentes eller titel är fortfarande en länk");
+  {
+    // Gränserna ovan fick inte kosta det här: Wikipedias URL:er har parenteser.
+    const w = renderMd("[spec](https://en.wikipedia.org/wiki/Foo_(bar))");
+    ok(/href="https:\/\/en\.wikipedia\.org\/wiki\/Foo_\(bar\)"[^>]*>spec</.test(w), `parentesen hör till URL:en: ${w}`);
+    const t = renderMd('[x](https://a.se "titel")');
+    ok(/href="https:\/\/a\.se"[^>]*>x</.test(t), `titeln läses och släpps: ${t}`);
+  }
+
+  group("en kropp utan avslutade länkar renderas i linjär tid");
+  {
+    // Varje `[` utan stängning skannade till styckets slut: 8 s för 200 KB `[a`, 40 s för
+    // 1 MB `[a](https:` — och issue-kroppar och kommentarer går genom samma renderare.
+    for (const [namn, bit, n] of [["[a", "[a", 100000], ["[a](https:", "[a](https:", 100000], ["[a](https:(", "[a](https:(", 100000], ['[a](https://x "', '[a](https://x "', 100000]]) {
+      const t = Date.now();
+      renderMd(bit.repeat(n));
+      const ms = Date.now() - t;
+      ok(ms < 1000, `${namn} × ${n}: ${ms} ms`);
+    }
+  }
 }
