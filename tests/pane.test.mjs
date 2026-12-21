@@ -61,6 +61,29 @@ export async function run({ open }) {
     await open.closeAll();
   }
 
+  group("ett utkast som skrivs tillbaka till originalet glöms");
+  {
+    // Codex (#86): lämna, öppna utkastet, skriv tillbaka puckens text, lämna igen — det
+    // gamla utkastet kom tillbaka nästa gång.
+    const p = await open("#alpha/a-now", { token: true, github: githubStub().handler });
+    await p.waitForTimeout(300);
+    const redigera = async () => {
+      await p.locator('.card[data-id="alpha/a-now"]').click().catch(() => {});
+      await p.waitForTimeout(300);
+      await p.locator("#detailContent .body-edit").click();
+    };
+    await redigera();
+    await p.locator(".body-editor").fill("Ett utkast");
+    await p.goBack(); await p.waitForTimeout(300);
+    await redigera();
+    eq(await p.locator(".body-editor").inputValue(), "Ett utkast", "utkastet kommer tillbaka");
+    await p.locator(".body-editor").fill("Body of a-now");
+    await p.goBack(); await p.waitForTimeout(300);
+    await redigera();
+    eq(await p.locator(".body-editor").inputValue(), "Body of a-now", "men inte efter att det skrivits tillbaka");
+    await open.closeAll();
+  }
+
   group("en uppdatering av pucken behåller fliken och platsen");
   {
     // Behörighetsfrågan vid start, och varje redigering, ritade om pucken från början:

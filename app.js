@@ -5086,7 +5086,11 @@
   // that puck.
   function keepOpenEditor() {
     var ta = detailContent && detailContent.querySelector(".body-editor");
-    if (ta && currentDetailItem && ta.value !== ta.startedFrom) keepUnsaved(currentDetailItem, ta.value, ta.base);
+    if (!ta || !currentDetailItem) return;
+    // Back at the puck's own text is nothing to keep — and an older draft kept earlier
+    // must go too, or the next open brings back text the writer has just undone.
+    if (ta.value === ta.startedFrom) forgetUnsaved(currentDetailItem);
+    else keepUnsaved(currentDetailItem, ta.value, ta.base);
   }
   function openDetail(item) {
     paneRefs();
