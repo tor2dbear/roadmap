@@ -70,6 +70,10 @@ export async function run({ open, origin, browser }) {
     await p.evaluate(() => localStorage.setItem("roadmap-display", JSON.stringify({ __v: 2, ready: { group: "repo" } })));
     await p.goto(p.url().replace(/[?#].*$/, "") + "?view=ready");
     await p.waitForTimeout(400);
+    // And again after a reload: the URL then carries the memory's keys (`writeUrl`), so it
+    // "names" the saved view's parameters itself.
+    await p.reload();
+    await p.waitForTimeout(400);
     await choose(p, "Grouping", "Priority");
     const s = await store(p);
     eq(s && s.ready && s.ready.group, "priority", "ändringen minns i Ready");
@@ -89,5 +93,53 @@ export async function run({ open, origin, browser }) {
       ok(s.theme !== v && s.kept === null, `${v}: tillämpas inte och glöms (${JSON.stringify(s)})`);
       await open.closeAll();
     }
+  }
+
+  group("med blockerad lagring minns sessionen fortfarande varje vy");
+  {
+    // Re-reading before a write fell back to a fresh store when nothing could be read, and
+    // erased what the session had kept for the other views.
+    const p = await open("");
+    await p.addInitScript(() => { Storage.prototype.setItem = function () { throw new DOMException("quota", "QuotaExceededError"); }; });
+    await p.reload();
+    await p.waitForTimeout(300);
+    await choose(p, "Grouping", "Repo");
+    await nav(p, "Ready");
+    await choose(p, "Grouping", "Priority");
+    await nav(p, "All pucks");
+    eq(new URL(p.url()).searchParams.get("group"), "repo", "All pucks är fortfarande grupperad på repo");
+    await open.closeAll();
+  }
+
+  group("en sparad vy som är standardtavlan öppnas som standardtavlan");
+  {
+    const p = await open("", { data: (d) => { d.config.views = [{ name: "Everything" }]; return d; } });
+    await p.evaluate(() => localStorage.setItem("roadmap-display", JSON.stringify({ __v: 2, all: { group: "repo" } })));
+    await p.reload();
+    await p.waitForTimeout(300);
+    await nav(p, "Everything");
+    eq(new URL(p.url()).search, "", "inget av All pucks minne läggs över vyn");
+    await open.closeAll();
+  }
+
+  group("sidomenyns siffror följer tavlan när man lämnar en sparad vy");
+  {
+    // A guard, not a regression test: the repo counts read the archive from the view's
+    // memory (`willShowDone`), so they were right before the `refreshNav` this holds too.
+    const p = await open("", { token: true, data: (d) => { d.config.views = [{ name: "ByRepo", group: "repo", sort: "title" }]; return d; } });
+    await p.evaluate(() => localStorage.setItem("roadmap-display", JSON.stringify({ __v: 2, all: { done: "1" } })));
+    await p.reload();
+    await p.waitForTimeout(400);
+    await nav(p, "ByRepo");
+    await p.locator("#displayBtn").click();
+    await p.waitForSelector(".pop, .sheet");
+    await p.locator(".pop, .sheet").getByText("Reset to default").click();
+    await p.waitForTimeout(300);
+    const s = await p.evaluate(() => ({
+      cards: document.querySelectorAll("#board [data-id]").length,
+      repos: [...document.querySelectorAll(".chip.repo .n")].reduce((n, e) => n + Number(e.textContent), 0),
+    }));
+    eq(s.repos, s.cards, `repo-raderna räknar det tavlan visar (${JSON.stringify(s)})`);
+    await open.closeAll();
   }
 }

@@ -1305,9 +1305,25 @@
   window.addEventListener("storage", function (e) {
     if (e.key === DISPLAY_STORE || e.key === null) displayMem = null;
   });
+  // Only while writes land: a store that reads but cannot be written (Safari's private
+  // mode, a full quota) still holds whatever it held at load, and reading that back threw
+  // away everything this session had remembered since.
+  var storeWritesFail = false;
+  function rereadStore() {
+    if (storeWritesFail && displayMem) return displayMem;
+    var raw = null;
+    try { raw = localStorage.getItem(DISPLAY_STORE); } catch (e) {}
+    if (raw) {
+      try {
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return (displayMem = table(parsed));
+      } catch (e) {}
+    }
+    return displayStore();
+  }
   function writeDisplayStore(store) {
     displayMem = store;
-    try { localStorage.setItem(DISPLAY_STORE, JSON.stringify(store)); } catch (e) {}
+    try { localStorage.setItem(DISPLAY_STORE, JSON.stringify(store)); storeWritesFail = false; } catch (e) { storeWritesFail = true; }
   }
   // The old format was one localStorage key per setting with no notion of a view at all —
   // the shape this closes. It is read once, into `all`: that is the view those settings
@@ -1383,9 +1399,9 @@
     // Read again before writing: the store is shared by every tab, and the cached copy is
     // this tab's view of it at load. Written back whole, it erased what another tab had
     // stored since — grouping set in All in one tab was gone after a knob in Ready in the
-    // other. Only this view's entry is ours to change.
-    displayMem = null;
-    var store = displayStore();
+    // other. Only this view's entry is ours to change. Only a read that succeeds replaces
+    // the cache: with storage blocked or full, the cache is all the session has.
+    var store = rereadStore();
     if (Object.keys(mem).length) store[state.focus] = mem;
     else delete store[state.focus];
     writeDisplayStore(store);
@@ -1467,11 +1483,25 @@
   // match — set Ready to group by repo yourself, and `?view=ready` landed you in a saved
   // "Ready by repo": your changes stopped being remembered and Update offered to commit
   // them to board.config.json for everyone.
+  //
+  // The URL is no help on its own after the first paint, because `writeUrl` writes the
+  // memory's keys into it — one reload later the link "names" them. So a view whose every
+  // display key the memory already holds is not landed in: the memory made that board.
+  // A view with a `q` is, since no memory supplies a query.
   function landedView(got) {
     var v = activeSavedView();
     if (!v) return null;
     var own = paramsOf(v);
     for (var k in own) if (got[k] == null) return null;
+    if (own.q == null) {
+      var mem = displayMemory(canonicalView(own.view || "all")), fromMemory = true, any = false;
+      DISPLAY_KEYS.forEach(function (d) {
+        if (own[d] == null) return;
+        any = true;
+        if (mem[d] !== own[d]) fromMemory = false;
+      });
+      if (any && fromMemory) return null;
+    }
     return v;
   }
   function readUrl() {
@@ -3836,8 +3866,12 @@
     function controlKey(n) {
       var data = [];
       for (var k in n.dataset) data.push(k + "=" + n.dataset[k]);
-      return n.tagName + "|" + n.className + "|" + (n.type || "") + "|" + data.join("&") + "|" +
+      // The control's name before its text: an icon-only button (Move up, Remove) has no
+      // text, so every one of them matched the first; and a direction toggle's text flips
+      // when pressed ("newest → oldest"), so it never matched itself. Its title does not.
+      var name = n.getAttribute("aria-label") || n.getAttribute("title") ||
         (n.tagName === "INPUT" ? "" : (n.textContent || "").trim().slice(0, 60));
+      return n.tagName + "|" + n.className + "|" + (n.type || "") + "|" + data.join("&") + "|" + name;
     }
     body.addEventListener("focusin", function (e) { focusKey = controlKey(e.target); });
     if (window.MutationObserver) {
@@ -4067,7 +4101,9 @@
       // values — so a fit measured only at open is a fit for the smallest thing the
       // surface will ever be. Watching the body is what makes the cap follow it.
       var refit = new MutationObserver(function () { fitPop(root); });
-      refit.observe(body, { childList: true, subtree: true });
+      // `hidden` too: Reset to default appears and disappears by attribute (`refreshDisplayDot`),
+      // and a popover that grew without a refit put it below a short window's edge.
+      refit.observe(body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
       // And when the window changes rather than the content: a shortened window left the
       // flip and the cap that were right for the old one, and with no page scroll the rows
       // that fell outside had nothing to bring them back short of closing the menu.
@@ -7168,9 +7204,16 @@
     // memory is laid back over the defaults. Kept as the saved view left it, the next knob
     // stored that board as the built-in view's whole memory — an archive switched on in All
     // pucks was gone after a saved view, Reset to default, and one grouping change.
+    // Not for a saved view that *is* the plain board (`{name: "Everything"}`): opening it
+    // reaches here at once, and laying the memory over it drew something the view does
+    // not describe. And the sidebar after the restore, since its counts read the archive.
     if (state.fromView && !Object.keys(viewParamObject()).length) {
+      var left = savedViews().filter(function (v) { return v && v.name === state.fromView; })[0];
       state.fromView = null;
-      restoreDisplay(state.focus);
+      if (left && Object.keys(paramsOf(left)).length) {
+        restoreDisplay(state.focus);
+        refreshNav();
+      }
     }
     // Emptying a scrollport's tall child *would* clamp its offsets to the origin — but the
     // clamp happens at layout, and nothing between here and the appends below reads

@@ -95,4 +95,21 @@ export async function run({ open }) {
     eq(await p.evaluate(() => [...document.querySelectorAll(".card .card-meta")].filter((m) => !m.childNodes.length).length), 0, "inga tomma card-meta");
     await open.closeAll();
   }
+
+  group("fokus följer rätt knapp i sorteringskedjan");
+  {
+    // Icon-only buttons shared one key, so focus after Move up went to the first row's Remove.
+    const p = await open("?sort=priority,title,updated");
+    await p.locator("#displayBtn").click();
+    await p.waitForSelector(".display-pop");
+    await p.locator(".dp-row").filter({ hasText: "Ordering" }).click();
+    await p.waitForTimeout(200);
+    const up = p.locator('.display-pop button[title^="Move"]').last();
+    const name = await up.getAttribute("title");
+    await up.focus();
+    await p.keyboard.press("Enter");
+    await p.waitForTimeout(250);
+    eq(await p.evaluate(() => document.activeElement && document.activeElement.getAttribute("title")), name, "fokus står på samma knapp");
+    await open.closeAll();
+  }
 }
