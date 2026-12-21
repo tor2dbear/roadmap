@@ -1,6 +1,7 @@
 // Skalet runt tavlan: URL:en, sparade vyer, Sync now, uppstarten och mobilmenyn. Fynd från
 // granskningen av skalet, var och en med ett test som fäller den gamla koden.
 import { group, eq, ok } from "./assert.mjs";
+import { githubStub } from "./fixture.mjs";
 
 // board.config.json som GitHub har den: en fil med en sha som räknas upp, och 409 för en
 // skrivning mot en sha som inte längre gäller — det andra fönstrets verklighet.
@@ -189,6 +190,88 @@ export async function run({ open }) {
     await p.locator("#sideNew").click();
     await p.waitForTimeout(300);
     eq(await p.evaluate(() => document.querySelector(".app").classList.contains("menu-open")), false, "New stänger menyn bakom sig");
+    await open.closeAll();
+  }
+
+  group("en sparad vy som viker en grupp utan puckar just nu är fortfarande sig själv");
+  {
+    // Vikningar som inte namngav någon grupp släpptes när länken lästes — också under agent,
+    // där en grupp utan puckar i dag bara är tom för stunden. Vyn som viker den läste då
+    // "(edited)" i samma ögonblick som den öppnades, och Update erbjöd sig att skriva över den.
+    const cfg = { views: [{ name: "Spöke", layout: "list", group: "agent", collapsed: "design" }] };
+    const p = await open("", { data: (d) => { d.config = { ...d.config, ...structuredClone(cfg) }; return d; } });
+    await p.locator("#savedViews .focusbtn").first().click();
+    await p.waitForTimeout(300);
+    const titel = await p.evaluate(() => document.getElementById("viewTitleBtn").textContent.replace(/\s+/g, " ").trim());
+    ok(/Spöke/.test(titel) && !/edited/i.test(titel), `vyn är oförändrad: ${titel}`);
+    await open.closeAll();
+  }
+
+  group("ett filter satt inne i en puck står kvar när pucken stängs");
+  {
+    // Pucken stängs med history.back(), och posten den landar på kan ha en äldre sökning
+    // än tavlan. Tillbaka läser nu om URL:en, så den egna stängningen får inte göra det.
+    // (I dag lämnar ⌘K pucken redan när filtret sätts, så testet fäller inte den gamla
+    // koden — det håller vägen som finns, se `ownBack` i app.js.)
+    const p = await open("");
+    await p.locator('.card[data-id="alpha/a-now"]').first().click();
+    await p.waitForTimeout(300);
+    await p.keyboard.press("Control+k");
+    await p.waitForTimeout(200);
+    await p.keyboard.type("ui"); // raden "#ui Filter"
+    await p.waitForTimeout(300);
+    await p.keyboard.press("Enter");
+    await p.waitForTimeout(300);
+    ok(/q=[^&]*ui/.test(await p.evaluate(() => location.search)), "filtret står i URL:en medan pucken är öppen");
+    await p.keyboard.press("Escape");
+    await p.waitForTimeout(500);
+    const läge = await p.evaluate(() => ({ url: location.search, puck: document.body.classList.contains("viewing-puck") }));
+    ok(!läge.puck && /q=[^&]*ui/.test(läge.url), `pucken stängd, filtret kvar: ${JSON.stringify(läge)}`);
+    await open.closeAll();
+  }
+
+  group("Sync now laddar inte om till en skörd som är äldre än en ändring man gjort under tiden");
+  {
+    // Omladdningen väntade tills redigeringen var klar och laddade sedan skörden från före
+    // den: pucken visade den gamla texten under "✓ Synced". En ny puck räknades inte ens
+    // som en skrivning, så omladdningen kunde också skära av den mitt i.
+    let id = 41, klar = false;
+    const gh = githubStub();
+    const handler = (route) => {
+      const url = new URL(route.request().url());
+      const json = (b, st = 200) => route.fulfill({ status: st, contentType: "application/json", body: JSON.stringify(b) });
+      if (url.pathname.endsWith("/dispatches")) { id++; return route.fulfill({ status: 204, body: "" }); }
+      if (url.pathname.endsWith("/runs")) return json({ workflow_runs: [{ id, status: klar ? "completed" : "in_progress", conclusion: klar ? "success" : null }] });
+      return gh.handler(route);
+    };
+    const p = await open("#alpha/a-parent", { token: true, github: handler, data: (d) => { d.config = { ...d.config, syncWorkflow: "sync.yml" }; return d; } });
+    await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+    await p.evaluate(() => { window.__kvar = true; });
+    await p.locator("#syncNow").click();
+    await p.locator(".prop-trigger", { hasText: "Add puck" }).click();
+    await p.waitForTimeout(250);
+    await p.locator(".pick-find input").fill("Mitt i synken");
+    await p.waitForTimeout(250);
+    await p.locator(".pick-create").click();
+    await p.waitForTimeout(600);
+    eq(gh.writes.length, 1, "den nya pucken skrivs");
+    klar = true;
+    await p.waitForTimeout(6000);
+    eq(await p.evaluate(() => window.__kvar === true), true, "sidan laddas inte om");
+    ok(/not reloaded/.test(await toast(p)), `och säger varför: ${await toast(p)}`);
+    await open.closeAll();
+  }
+
+  group("Escape i mobilmenyn över en puck stänger bara menyn");
+  {
+    const p = await open("#alpha/a-now", { viewport: { width: 390, height: 844 }, hasTouch: true });
+    await p.waitForFunction(() => document.body.classList.contains("viewing-puck"));
+    await p.locator("#menuToggle").click();
+    await p.waitForTimeout(300);
+    await p.keyboard.press("Escape");
+    await p.waitForTimeout(400);
+    const läge = await p.evaluate(() => ({ meny: document.querySelector(".app").classList.contains("menu-open"), puck: document.body.classList.contains("viewing-puck") }));
+    eq(läge, { meny: false, puck: true }, "menyn stängs, pucken står kvar");
     await open.closeAll();
   }
 

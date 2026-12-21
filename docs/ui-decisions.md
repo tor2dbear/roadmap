@@ -1401,8 +1401,10 @@ never whether display can be per view but why only the saved ones had it.
   drops a key the view cannot act on: `?view=ready&done=1`, `?view=inbox&group=repo`,
   `?layout=list&empty=0` and a `collapsed` naming no group all had an empty URL and a lit dot
   (the shell review, `tests/shell.test.mjs`). Folds are read against the grouping they arrive
-  with: a key that names no bucket of it is dropped, and a grouping changed without a word
-  about folds starts with none.
+  with: under `status` and `priority`, whose buckets are a closed set (`CLOSED_GROUPS`), a key
+  outside it is dropped; under the open groupings it is a bucket empty for now and is kept,
+  or a saved view folding it read as "(edited)" on opening. A grouping changed without a
+  word about folds starts with none.
 - **A view you have never set up opens at the defaults, not at the last view's.**
   Inheritance would be softer and still contagious, and worst on a first visit — the one
   time nothing on screen can correct you.

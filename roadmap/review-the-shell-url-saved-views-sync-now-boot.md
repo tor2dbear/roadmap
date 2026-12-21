@@ -62,7 +62,10 @@ the old code.
 - **Two quick clicks on Update** sent two writes against one sha. The second got a 409 and
   reported a failure, calling the config file "the puck", after the first had landed.
 - **Sync now reloaded the page over a body edit in progress.** The reload waits now until no
-  editor, surface or panel is open and no write is in flight, and the toast says so.
+  editor, surface or panel is open and no write is in flight, and the toast says so. If any
+  write began after the dispatch, it does not reload at all: the harvest it would load may
+  predate the edit, and showed the puck back at its old text under "✓ Synced". Every write
+  the board makes is counted for this — a new puck, a delete and an issue were not.
 - **`"views": {}` in a hand-edited `board.config.json`** threw and drew nothing.
 - **Back after leaving a puck through the sidebar** restored the URL but not the board. A
   history step that changes the query now reads it again.
@@ -72,12 +75,15 @@ the old code.
   `?view=inbox&group=repo`). It now asks the same question as the URL: is any display key
   written?
 - **The closed mobile drawer** stayed in the tab order. It had no `aria-expanded` and did not
-  close on Escape, and its New button left it open behind the panel.
+  close on Escape, and its New button left it open behind the panel. Escape over a puck now
+  closes the drawer only, not the puck as well.
 
 Left as it is: renaming a view onto a name that already exists drops the other view. That
 is the save path's rule (one name, one view), and the code says so where it happens.
 
-The open question: a `collapsed` key that names no group under the current `group` is
-dropped when the link is read. A link or a view memory that changes the grouping without
+The open question: a `collapsed` key that can never name a group under the current `group`
+is dropped when the link is read — under `status` and `priority`, whose groups are a closed
+set. Under the open groupings a key with no pucks today is a group that is empty for now,
+and a saved view that folds it is kept as written. A link or a view memory that changes the grouping without
 saying anything about folds starts with none.
 
