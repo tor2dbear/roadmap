@@ -440,8 +440,8 @@ export async function run({ open }) {
     // en fråga — `sortChosen()` är den nu, och kontrollen ställer den till alla tre.
     const p = await open(""); // förvalsbrädet: sorteringen är den enda ändring som kan ske
     const läge = async () => {
-      // Escape backar en nivå i taget (Ordering → Display → stängd), så det trycks tills
-      // ytan är borta.
+      // Escape backs out one level at a time (Ordering → Display → closed), so it is
+      // pressed until the surface is gone.
       for (let i = 0; i < 3 && await p.locator(".pop, .sheet").count(); i++) {
         await p.keyboard.press("Escape");
         await p.waitForTimeout(150);
