@@ -210,4 +210,13 @@ export async function run() {
     eq(orderBetween(p(null), p(10), [10]), { why: "unranked" }, "under en orangad puck säger det");
     eq(orderBetween(p(1), p(1 + Number.EPSILON), [1, 1 + Number.EPSILON]), { why: "gap" }, "och när flyttalen tar slut");
   }
+
+  group("en målmånad blir sista dagen i just den månaden");
+  {
+    const endOfMonth = await lift("app.js", "endOfMonth");
+    eq(endOfMonth("2026-11"), "2026-11-30", "november");
+    eq(endOfMonth("2028-02"), "2028-02-29", "skottår");
+    // Date.UTC läser år 0–99 som 1900–1999: kolumnen 0050-03 skrev 1950-03-31.
+    eq(endOfMonth("0050-03"), "0050-03-31", "ett år under 100 blir inte 1900-tal");
+  }
 }

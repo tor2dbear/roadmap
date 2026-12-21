@@ -1544,7 +1544,11 @@
   }
   function endOfMonth(ym) { // "2026-11" → "2026-11-30"
     var p = String(ym).split("-");
-    return new Date(Date.UTC(Number(p[0]), Number(p[1]), 0)).toISOString().slice(0, 10);
+    // `setUTCFullYear`, not the year in `Date.UTC`: that maps 0–99 to 1900–1999, so a
+    // target month in year 0050 wrote 1950-03-31 when a card was dropped into its column.
+    var d = new Date(0);
+    d.setUTCFullYear(Number(p[0]), Number(p[1]), 0);
+    return d.toISOString().slice(0, 10);
   }
   function targetEl(date, cls) {
     // The third of the same rule: the clock without a time. No dashed box here — a date is
@@ -5233,6 +5237,7 @@
       return rank ? rank(a) - rank(b) : a.localeCompare(b);
     });
   }
+  var STATUS_FIRST = "status,order";
   var GROUPS = table({
     // No grouping at all: one bucket, no heading. **First in the table, which is what the
     // menus read** — both the Display list and ⌘K walk `Object.keys(GROUPS)`. "None" is the
@@ -5250,15 +5255,22 @@
       keyOf: function () { return NO_VALUE; },
       keys: function (items) { return items.length ? [NO_VALUE] : []; },
       labelOf: function () { return "All pucks"; },
-      // The ordering a grouping *proposes*, and `none` is the only one with an opinion —
-      // because it is the only one that takes the columns away. `order:` is the puck's
-      // declared place **within its column**, so with the columns gone the default chain
+      // The ordering a grouping *proposes*. `order:` is the puck's declared place **within
+      // its status column**, so wherever the columns are not statuses the default chain
       // interleaves a `now` puck ranked 20 between two `done` ones ranked 10 and 30, by a
       // number that never meant anything across that boundary. `status,order` is the
       // board's own reading order flattened — left to right, top to bottom — which is
-      // exactly what a board with no columns is. A proposal, not a write: it applies only
-      // while the chain is untouched (see `sortChain`).
-      sort: "status,order",
+      // exactly what a board with no columns is, and what each column of another field
+      // holds. A proposal, not a write: it applies only while the chain is untouched (see
+      // `sortChain`).
+      //
+      // This was `none`'s alone once, on the reasoning that it is the grouping that takes
+      // the columns away. But an agent, repo, priority, target or parent column takes the
+      // *status* columns away just as much: grouped by agent with the archive on, a `done`
+      // puck ranked 5 led the `design` queue above the `now` work, and a parent's parts
+      // read one order in the tree and another on its own page (`childItems`, status
+      // first). Only `status` keeps `order` inside the column it was written for.
+      sort: STATUS_FIRST,
     },
     status: {
       label: "Status",
@@ -5272,6 +5284,7 @@
       preset: function (k) { return { status: k }; },
     },
     agent: {
+      sort: STATUS_FIRST, // see `none`: these columns are not statuses
       label: "Agent",
       field: "agent",
       keyOf: function (i) { return i.agent || NO_VALUE; },
@@ -5280,6 +5293,7 @@
       write: function (item, k) { changeAgent(item, k === NO_VALUE ? null : k); },
     },
     repo: {
+      sort: STATUS_FIRST, // see `none`: these columns are not statuses
       label: "Repo",
       field: "repo",
       keyOf: function (i) { return i.repo; },
@@ -5298,6 +5312,7 @@
     // Dropping a card into a month sets the horizon to that month's last day —
     // the same "by the end of it" reading `roadmap target <slug> 2026-11` uses.
     target: {
+      sort: STATUS_FIRST, // see `none`: these columns are not statuses
       label: "Target",
       field: "target",
       toValue: function (k) { return k === NO_VALUE ? null : endOfMonth(k); },
@@ -5310,6 +5325,7 @@
     // every parent. Same renderer again — the level above a puck is a grouping, not
     // a second card type, which is exactly why it costs one registry entry.
     parent: {
+      sort: STATUS_FIRST, // see `none`: these columns are not statuses
       label: "Parent",
       field: "parent",
       keyOf: function (i) { return i.parentRef || NO_VALUE; },
@@ -5351,6 +5367,7 @@
       },
     },
     priority: {
+      sort: STATUS_FIRST, // see `none`: these columns are not statuses
       label: "Priority",
       field: "priority",
       keyOf: function (i) { return i.priority || NO_VALUE; },
