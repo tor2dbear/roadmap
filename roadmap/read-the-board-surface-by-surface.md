@@ -1,8 +1,8 @@
 ---
 title: Read the board surface by surface
-status: later
+status: done
 tags: [review]
-updated: 2026-12-15
+updated: 2026-12-22
 created: 2026-09-21
 order: 10
 ---
@@ -74,3 +74,42 @@ The coverage map for what is left, so no line is dropped silently:
   should come before the later children. It does not block any of them, but while
   the gate reads app.js with a hand-written lexer, every child that adds a table
   risks a round lost to a false red. That cost was paid 22 times in #9.
+
+## Outcome
+
+**2026-12-22.** Every child is done. Each was read by two cold reviewers in break mode,
+every finding was reproduced in Chromium before it was fixed, and every fix landed with a
+check that fails on the old code — or a note beside it saying why nothing can.
+
+| Child | PR |
+|---|---|
+| the write path | #77, #78, #79, #82 |
+| grouping and ordering | #83 |
+| the scrollport and the port around it | #84 |
+| the shell | #85 |
+| the detail pane | #86 |
+| the filter surface | #87 |
+| the view's shape | #88, and the decision that followed it in #89 |
+| search, ⌘K and keyboard | #90 |
+
+What came out of it that is larger than any one child:
+
+- **A board write starts from the file** (`writePuck()`), and the view list is written the
+  same way. Before, several paths wrote from a harvest up to an hour old.
+- **A link that names a display setting owns the whole display**, so a shared link draws
+  the same board for everyone (#89).
+- **Escape on a levelled surface goes back one level, and focus survives a rebuild.** Both
+  live in `openSurface`/`surfaceLevel`, for every surface, not per panel.
+- **Every key handler asks `composing(e)` first.** Escape and Enter during an input-method
+  conversion no longer close layers or choose rows.
+
+The open questions: the order followed the risk argument, the write path first. The gate
+review (`replace-the-hand-written-lexer-with-a-real-parser`) was done before the later
+children, and no child lost a round to a false red from the lookup gate.
+
+Left open from the reviews, as their own pucks or decisions:
+
+- `item-ids-collide-across-owners`, found by the grouping review, waits for a decision.
+- Cards are not tab stops, so focus cannot return to the card a puck was opened from (the
+  detail pane's outcome). That is a question for the board's keyboard model.
+
