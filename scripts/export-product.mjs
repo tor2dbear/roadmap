@@ -133,22 +133,50 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      # A private source needs SOURCES_TOKEN: a fine-grained token with Contents: read
+      # (and Issues: read) on those repos. The built-in GITHUB_TOKEN reads only this repo.
       - name: Clone source repos (treeless, read-only)
         env:
-          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          SOURCES_TOKEN: \${{ secrets.SOURCES_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/sources"
+          # The token goes in a header, never the URL (URLs end up in logs and in
+          # .git/config). \`clone -c\` writes it into the clone's own config, so the blobs a
+          # treeless clone fetches later are authenticated too.
+          auth=()
+          if [ -n "\${SOURCES_TOKEN:-}" ]; then
+            basic=$(printf 'x-access-token:%s' "$SOURCES_TOKEN" | base64 -w0)
+            # Both forms: the encoded one is as good as the token to anyone who reads it.
+            echo "::add-mask::$SOURCES_TOKEN"
+            echo "::add-mask::$basic"
+            auth=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic")
+          fi
+          failed=()
           repos=$(node -e "for (const s of require('./sources.json').sources) console.log(s.repo, s.branch || require('./sources.json').defaultBranch || 'main')")
           while read -r repo branch; do
             [ -z "$repo" ] && continue
-            git clone --filter=blob:none --branch "$branch" \\
+            echo "Cloning $repo@$branch"
+            git clone "\${auth[@]}" --filter=blob:none --branch "$branch" \\
               "https://github.com/$repo" "$RUNNER_TEMP/sources/$repo" \\
-              || git clone --filter=blob:none "https://github.com/$repo" "$RUNNER_TEMP/sources/$repo"
+              || git clone "\${auth[@]}" --filter=blob:none "https://github.com/$repo" "$RUNNER_TEMP/sources/$repo" \\
+              || failed+=("$repo")
           done <<< "$repos"
+          # Every source is tried, then a failure stops the run: the board stays on its last
+          # good deploy rather than publishing one with a project missing, since nothing
+          # here compares against what was live. The message says what to fix.
+          if [ \${#failed[@]} -gt 0 ]; then
+            for repo in "\${failed[@]}"; do
+              echo "::error::Could not clone $repo — a private source needs a SOURCES_TOKEN secret with Contents: read on it; otherwise it was renamed or deleted."
+            done
+            exit 1
+          fi
       - name: Harvest
         env:
           ROADMAP_LOCAL_ROOT: \${{ runner.temp }}/sources
+          # Linked-issue states: a private source's issues need SOURCES_TOKEN, and either
+          # token lifts the unauthenticated rate limit.
+          GITHUB_TOKEN: \${{ secrets.SOURCES_TOKEN || secrets.GITHUB_TOKEN }}
         run: node scripts/harvest.mjs
       - name: Assemble site (only the board ships)
         run: |

@@ -307,4 +307,75 @@ export async function run() {
     ok(siteGuard > pushes[0] && siteGuard < pushes[1] && siteTests > pushes[0] && siteTests < pushes[1],
       "och sajtens vakt och svit körs före sajtens push");
   }
+
+  group("produktens deploy klonar privata källor");
+  {
+    // The product's pages.yml cloned with a bare `git clone https://github.com/$repo` while
+    // setting GH_TOKEN, which git never reads; and the built-in GITHUB_TOKEN cannot read another
+    // repo anyway. So a private source failed the whole run with a generic auth error. This runs
+    // the generated step itself, in bash, against a stub git that records what it was given.
+    const { execFileSync } = await import("node:child_process");
+    const { mkdtemp, mkdir, rm, writeFile, readFile: rf, chmod } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const tmp = await mkdtemp(tmpdir() + "/pages-");
+    try {
+      execFileSync(process.execPath, [ROOT + "scripts/export-product.mjs", tmp + "/out"], { stdio: "ignore" });
+      const yml = await rf(tmp + "/out/.github/workflows/pages.yml", "utf8");
+      const lines = yml.split("\n");
+      const at = lines.findIndex((l) => /name: Clone source repos/.test(l));
+      const from = lines.findIndex((l, i) => i > at && /^\s+run: \|\s*$/.test(l)) + 1;
+      const to = lines.findIndex((l, i) => i > from && /^\s{6}- /.test(l));
+      const script = lines.slice(from, to).map((l) => l.slice(10)).join("\n");
+      ok(at >= 0 && from > at && to > from, "klonsteget hittas i pages.yml");
+
+      // The stub: logs its argv (one per line, a blank line between calls) and refuses
+      // acme/private unless it was handed an Authorization header.
+      await mkdir(tmp + "/bin");
+      await writeFile(tmp + "/bin/git", `#!/usr/bin/env bash
+printf '%s\\n' "$@" >> "$GIT_LOG"; echo >> "$GIT_LOG"
+case "$*" in *acme/private*) case "$*" in *AUTHORIZATION*) ;; *) exit 128;; esac;; esac
+mkdir -p "\${@: -1}"
+`);
+      await chmod(tmp + "/bin/git", 0o755);
+      await writeFile(tmp + "/out/sources.json", JSON.stringify({ sources: [
+        { repo: "acme/private", adapter: "pucks" }, { repo: "acme/public", adapter: "pucks" },
+      ] }));
+      const runStep = async (token) => {
+        const log = tmp + `/git-${token ? "tok" : "none"}.log`;
+        await writeFile(log, "");
+        let out, died = false;
+        try {
+          out = execFileSync("bash", ["-c", script], {
+            cwd: tmp + "/out", encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+            env: { PATH: tmp + "/bin:" + process.env.PATH, RUNNER_TEMP: tmp + "/rt-" + (token ? "tok" : "none"), GIT_LOG: log, SOURCES_TOKEN: token },
+          });
+        } catch (e) { out = String(e.stdout || ""); died = true; }
+        return { out, died, calls: (await rf(log, "utf8")).split("\n\n").filter(Boolean).map((c) => c.split("\n")) };
+      };
+
+      const withToken = await runStep("s3cret-token");
+      ok(!withToken.died, "steget går igenom med SOURCES_TOKEN");
+      const header = "http.https://github.com/.extraheader=AUTHORIZATION: basic " + Buffer.from("x-access-token:s3cret-token").toString("base64");
+      ok(withToken.calls.length >= 2 && withToken.calls.every((c) => c.includes(header)),
+        "med SOURCES_TOKEN får varje klon en Authorization-header");
+      ok(withToken.calls.every((c) => c.every((a) => !/^https:\/\//.test(a) || !a.includes("s3cret"))),
+        "och token står aldrig i URL:en");
+      ok(!/Could not clone/.test(withToken.out), "så den privata källan klonas");
+
+      ok(withToken.out.includes("::add-mask::" + Buffer.from("x-access-token:s3cret-token").toString("base64")),
+        "och headerns kodade form maskeras också");
+
+      // Without a token the run still fails — a board published with a project missing is
+      // worse than the last good one, and nothing here compares against what was live — but
+      // only after every source is tried, and with a message that names the fix.
+      const without = await runStep("");
+      ok(without.died, "utan token stoppas körningen, så tavlan står kvar på senaste goda deploy");
+      ok(without.calls.every((c) => !c.some((a) => /AUTHORIZATION/.test(a))), "utan token skickas ingen header");
+      ok(/::error::Could not clone acme\/private — a private source needs a SOURCES_TOKEN/.test(without.out),
+        "och felet säger vad som saknas");
+      ok(without.calls.some((c) => c.some((a) => a.includes("acme/public"))), "efter att alla källor har provats");
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  }
 }
