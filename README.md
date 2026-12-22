@@ -39,7 +39,9 @@ The board is **config-driven** — point it at your repos, no code changes:
 1. **Fork** this repo.
 2. **[`sources.json`](sources.json)** — list your repos (`repo`, `name`, `color`,
    `adapter`). See *Add a project* below. Private repos work too — add a
-   `GITHUB_TOKEN` secret.
+   `SOURCES_TOKEN` secret, a fine-grained token with *Contents: read* (and *Issues: read*)
+   on them; the built-in `GITHUB_TOKEN` reads only this repo. The board is public, so
+   their pucks are published on it.
 3. **[`board.config.json`](board.config.json)** — set `title`, `description`, and
    `repoUrl` (link back to your fork). Everything owner-specific lives here, not in
    the code. Add `views[]` here for saved views, or build one on the board and

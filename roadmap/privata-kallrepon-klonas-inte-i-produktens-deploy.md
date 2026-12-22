@@ -1,8 +1,8 @@
 ---
 title: Privata källrepon klonas inte i produktens deploy
-status: inbox
+status: now
 tags: [product, ops]
-updated: 2026-09-01
+updated: 2026-12-22
 created: 2026-09-01
 ---
 
@@ -75,3 +75,27 @@ En token i en klon-URL är den klassiska läckvägen:
   klonsteget ("clone failed for <repo> — private sources need SOURCES_TOKEN") är billigare
   än något i tavlan, och hamnar där någon redan tittar.
 - Ska produktens README säga hur man mintar token:en, eller räcker felmeddelandet ovan?
+
+## Progress
+
+**2026-12-22, the generator.** `export-product.mjs` writes the workshop's authenticated clone
+into the product's `pages.yml`, as `sync.yml` here already did:
+
+- `SOURCES_TOKEN` is sent as an `extraheader` via `clone -c`, never in the URL. That also
+  covers the blobs a treeless clone fetches later.
+- An unclonable source is skipped with a warning naming `SOURCES_TOKEN`; the step no longer
+  dies.
+- The harvest gets `SOURCES_TOKEN || GITHUB_TOKEN` for issue states.
+
+The product's README says how to mint the token, and that the board is public. The workshop
+README said "add a `GITHUB_TOKEN` secret", which was wrong. `tests/shipping.test.mjs` runs the
+generated step in bash against a stub `git`, with and without a token. It fails on the old
+step.
+
+**What is left: the generator's workflows never reach tor2dbear/etapp.** The mirror excludes
+`.github/workflows`, because `SYNC_TOKEN` has no `workflow` scope. So etapp still runs its own
+older `sync.yml`, a Workers Builds deploy with the same bare clone. Its README meanwhile
+describes a `pages.yml` that the repo does not have. A fork of etapp therefore keeps the bug
+until etapp's workflows are changed there by hand, or the mirror is given a way to carry them.
+That is a decision, not a fix, which is why this puck stays open.
+

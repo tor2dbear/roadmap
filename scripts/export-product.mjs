@@ -133,22 +133,39 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      # A private source needs SOURCES_TOKEN: a fine-grained token with Contents: read
+      # (and Issues: read) on those repos. The built-in GITHUB_TOKEN reads only this repo.
       - name: Clone source repos (treeless, read-only)
         env:
-          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          SOURCES_TOKEN: \${{ secrets.SOURCES_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/sources"
+          # The token goes in a header, never the URL (URLs end up in logs and in
+          # .git/config). \`clone -c\` writes it into the clone's own config, so the blobs a
+          # treeless clone fetches later are authenticated too.
+          auth=()
+          if [ -n "\${SOURCES_TOKEN:-}" ]; then
+            echo "::add-mask::$SOURCES_TOKEN"
+            auth=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$SOURCES_TOKEN" | base64 -w0)")
+          fi
           repos=$(node -e "for (const s of require('./sources.json').sources) console.log(s.repo, s.branch || require('./sources.json').defaultBranch || 'main')")
           while read -r repo branch; do
             [ -z "$repo" ] && continue
-            git clone --filter=blob:none --branch "$branch" \\
+            echo "Cloning $repo@$branch"
+            # One source that cannot be cloned must not take the board down: it is skipped
+            # with a warning that names the likely cause, and every other source deploys.
+            git clone "\${auth[@]}" --filter=blob:none --branch "$branch" \\
               "https://github.com/$repo" "$RUNNER_TEMP/sources/$repo" \\
-              || git clone --filter=blob:none "https://github.com/$repo" "$RUNNER_TEMP/sources/$repo"
+              || git clone "\${auth[@]}" --filter=blob:none "https://github.com/$repo" "$RUNNER_TEMP/sources/$repo" \\
+              || echo "::warning::Could not clone $repo — private sources need a SOURCES_TOKEN secret with read access; or it was renamed or deleted. Skipped; the board deploys without it."
           done <<< "$repos"
       - name: Harvest
         env:
           ROADMAP_LOCAL_ROOT: \${{ runner.temp }}/sources
+          # Linked-issue states: a private source's issues need SOURCES_TOKEN, and either
+          # token lifts the unauthenticated rate limit.
+          GITHUB_TOKEN: \${{ secrets.SOURCES_TOKEN || secrets.GITHUB_TOKEN }}
         run: node scripts/harvest.mjs
       - name: Assemble site (only the board ships)
         run: |
@@ -251,6 +268,12 @@ each repo (roadmap/*.md)  ──harvest──▶  data/roadmap.json · ROADMAP.m
 That's it. The included workflow harvests your repos hourly (and on every push) and
 publishes to GitHub Pages — no other account, no secrets, nothing to run. A
 **custom domain** (optional, free) goes under Settings → Pages.
+
+**Private source repos** need one secret, \`SOURCES_TOKEN\`: a fine-grained token with
+*Contents: read* (and *Issues: read*, for linked issues) on those repos. The built-in
+\`GITHUB_TOKEN\` reads only this repo, so without it a private source is skipped with a
+warning in the run. Mind that the board is public: a private source's pucks are published
+on it.
 
 **Prefer Cloudflare Workers?** Deploy with \`npm run deploy\` (\`wrangler.jsonc\`) —
 the npm script runs the bundle guard first, a bare \`wrangler deploy\` does not
