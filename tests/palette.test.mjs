@@ -71,6 +71,12 @@ export async function run({ open }) {
     await p.waitForTimeout(300);
     const rows = await p.evaluate(() => [...document.querySelectorAll("#cmdkOverlay .row")].map((r) => r.textContent));
     ok(rows.some((t) => /Don't ship on Friday/.test(t)), `förslaget finns: ${JSON.stringify(rows.slice(0, 4))}`);
+    // A quoted phrase is one term, on the board and here (Codex, #90).
+    await p.keyboard.press("Control+a");
+    await p.keyboard.type('"ship friday"');
+    await p.waitForTimeout(300);
+    const quoted = await p.evaluate(() => [...document.querySelectorAll("#cmdkOverlay .row")].map((r) => r.textContent));
+    ok(!quoted.some((t) => /Don't ship on Friday/.test(t)), `en citerad fras föreslår inte titeln utan frasen: ${JSON.stringify(quoted.slice(0, 4))}`);
     await open.closeAll();
   }
 

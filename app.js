@@ -8640,9 +8640,12 @@
       .slice(0, 3)
       .map(function (t) { return { __tag: t, count: tagCounts[t] }; });
     // Pucks by title (startsWith ranks above a mid-string hit).
-    // Every word, as the board matches them — not the joined phrase: `ship friday` found the
-    // card on the board and nothing here.
-    var words = q.split(/\s+/).filter(Boolean);
+    // Every text term, as the board matches them — not the joined phrase: `ship friday` found
+    // the card on the board and nothing here. Terms, not words: a quoted `"ship friday"` is one
+    // term on the board, and splitting it suggested a title that does not hold the phrase.
+    var words = parseQuery(state.query).filter(function (t) { return t.field === "text" && !t.neg; })
+      .map(function (t) { return t.values[0]; });
+    if (!words.length) words = q.split(/\s+/).filter(Boolean);
     var starts = [], contains = [];
     DATA.items.forEach(function (it) {
       var t = it.title.toLowerCase();
