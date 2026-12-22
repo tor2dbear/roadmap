@@ -238,9 +238,26 @@ export async function run() {
     // The product ships no test runner and no browser, which is *why* the guard is a
     // dependency-free script. If it ever grows an import beyond node builtins, it
     // stops working there — silently, since the export would still copy the file.
-    const guard = await readFile(ROOT + "scripts/check-bundle.mjs", "utf8");
-    const imports = [...guard.matchAll(/^import .*? from "([^"]+)"/gm)].map((m) => m[1]);
-    eq(imports.filter((i) => !i.startsWith("node:")), [],
-      `vakten importerar bara node-builtins: ${JSON.stringify(imports)}`);
+    // The guard is two files now, the instance's map and the shared rulebook; the map may
+    // import the rulebook and nothing else, and the rulebook only builtins.
+    const imports = async (f) => [...(await readFile(ROOT + f, "utf8")).matchAll(/^import .*? from "([^"]+)"/gm)].map((m) => m[1]);
+    const map = await imports("scripts/check-bundle.mjs");
+    eq(map.filter((i) => !i.startsWith("node:") && i !== "./lib/bundle-guard.mjs"), [],
+      `vaktens karta importerar bara regelverket: ${JSON.stringify(map)}`);
+    const rules = await imports("scripts/lib/bundle-guard.mjs");
+    eq(rules.filter((i) => !i.startsWith("node:")), [], `regelverket importerar bara node-builtins: ${JSON.stringify(rules)}`);
+    ok(/"scripts\/lib"/.test(src), "COPY tar med regelverket (scripts/lib) till produkten");
+  }
+
+  group("sajten får regelverket genererat, inte för hand");
+  {
+    // The site's copy of the guard was maintained by hand and drifted twice. The mirror
+    // copies the rulebook beside it now; the site's own check-bundle.mjs keeps only its map.
+    const sync = await readFile(ROOT + ".github/workflows/sync-product.yml", "utf8");
+    ok(/cp scripts\/lib\/bundle-guard\.mjs "\$RUNNER_TEMP\/site\/scripts\/lib\/"/.test(sync),
+      "speglingen till etapp-site kopierar scripts/lib/bundle-guard.mjs");
+    // And the rulebook holds no instance's map: a SERVED written there would be every repo's.
+    const rules = await readFile(ROOT + "scripts/lib/bundle-guard.mjs", "utf8");
+    ok(!/^(export )?const SERVED\b/m.test(rules), "regelverket har ingen egen SERVED-karta");
   }
 }

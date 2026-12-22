@@ -132,6 +132,11 @@ jobs:
           rm -rf "$RUNNER_TEMP/site/demo/fonts"
           mkdir -p "$RUNNER_TEMP/site/demo/fonts"
           cp -r fonts/. "$RUNNER_TEMP/site/demo/fonts/"
+          # The bundle guard's rulebook, beside the site's own check-bundle.mjs. The site keeps
+          # its SERVED map (what it publishes is its own statement); the rules are this repo's,
+          # and a copy kept by hand drifted twice before it was copied here instead.
+          mkdir -p "$RUNNER_TEMP/site/scripts/lib"
+          cp scripts/lib/bundle-guard.mjs "$RUNNER_TEMP/site/scripts/lib/"
           # And the data the board runs on. This is the half the mirror used to skip,
           # which is how the demo came to render an engine its own numbers could not
           # exercise — no etapps, no targets, no agents, in a product named Etapp.

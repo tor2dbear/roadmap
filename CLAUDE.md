@@ -97,10 +97,12 @@ answers for issues fictional repos do not have. The fixture's ages are relative 
 date is shifted forward to today at build time — because the board renders "N days
 without an update" from the visitor's clock, so frozen dates age in public.
 
-Still on that seam: `scripts/check-bundle.mjs` reaches the product by generation but
-the site by hand — one guard, two ways of arriving, and only one of them can drift
-(`repot-har-ingen-testsvit`). It is the same mistake the demo data just stopped making:
-something that should be generated is maintained instead.
+The bundle guard made the same move. It is two files: `scripts/lib/bundle-guard.mjs`, the
+rulebook (matcher, walk, the three readings, the report), and `scripts/check-bundle.mjs`, this
+repo's `SERVED` map plus a call into it. The rulebook reaches the product with `scripts/lib/`
+and the site through the mirror, beside the demo; each repo keeps its own map, because what
+it publishes is its own statement. The site's copy used to be kept by hand and drifted twice
+(`vakten-underhalls-i-tva-kopior`).
 
 ## Product direction — keep the USP intact
 
