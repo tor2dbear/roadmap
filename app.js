@@ -1230,6 +1230,9 @@
   // owns the whole display (`readUrl`: the memory is not laid under it), and, as
   // `applyParams` already said, is never written into it: someone else's view must not
   // quietly become yours. A link naming no display key is a place, and gets the memory.
+  // Turning a knob on a display link adopts that board, the link's whole display, as the
+  // view's memory — the reader's own archive or sort under it is replaced, not merged in,
+  // because what is stored is what is on screen.
   var DISPLAY_STORE = "roadmap-display";
   // Every key in `VIEW_KEYS` except the two that are not display. `view` is the view's
   // own identity — it is what the memory is keyed *by*. `q` is the filter, which
@@ -1417,7 +1420,13 @@
   // `state.showDone` for a row you are not standing in makes the number a promise the
   // click immediately breaks. Which is the very failure `goToPlace` already names one
   // screen down, about clearing the agent while landing on a repo.
-  function willShowDone(focus) { return displayMemory(focus).done === "1"; }
+  // The view you are standing in counts with the board in front of you: under a link that
+  // owns the display (`readUrl`), its memory is not what is drawn, and the pressed row's
+  // number disagreed with the board it named.
+  function willShowDone(focus) {
+    if (focus === state.focus && !state.fromView) return !!state.showDone;
+    return displayMemory(focus).done === "1";
+  }
   // Put the board's display back to what `focus` was left in, over the board's defaults
   // for whatever it was never given. A view you have never set up therefore opens at the
   // defaults rather than inheriting the last one: inheritance is the contagion being
@@ -1523,9 +1532,19 @@
     // `?group=repo` from a colleague opened with the reader's own archive and sort under
     // it: different cards, under a link that was an answer. A link naming none of them —
     // `?view=ready`, `?q=tag:ui`, a bookmark — is a place, and opens as you left it.
-    var ownsDisplay = DISPLAY_KEYS.some(function (k) { return got[k] != null; });
-    if (ownsDisplay) { clearDisplay(); refreshDisplayDot(); }
-    else restoreDisplay(focus);
+    //
+    // Owned by what the link *does*, not by which keys it carries: `?sort=bogus`, `?done=0`
+    // or `?group=status` name a key and change nothing, and their address is rewritten to
+    // `/` — whose reload then brought the memory back. And by the keys the Display dot asks
+    // about (`DISPLAY_LINK_KEYS`), which leave out the layout: `?layout=list` is how to read
+    // a board, not which board, and lays itself over the reader's own.
+    if (DISPLAY_LINK_KEYS.some(function (k) { return got[k] != null; })) {
+      clearDisplay();
+      applyParams(got);
+      var o = viewParamObject();
+      if (DISPLAY_LINK_KEYS.some(function (k) { return o[k] != null; })) { refreshDisplayDot(); return; }
+    }
+    restoreDisplay(focus);
     applyParams(got);
   }
   // Every display key back to the board's own default. Split out of `applyParams`'s

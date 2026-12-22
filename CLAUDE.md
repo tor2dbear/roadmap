@@ -332,7 +332,8 @@ measured wrong. The rules that hold across all of them:
   view they were set in (`roadmap-display`); a link you only look at writes nothing. A link
   that names any display key owns the whole display — what it leaves out is the default, not
   the reader's memory — so it draws the same board for everyone; one that names none
-  (`?view=ready`, `?q=…`) opens the view as you left it.
+  (`?view=ready`, `?q=…`), or only the layout, opens the view as you left it. A knob turned on
+  a display link adopts that board as the view's memory, replacing yours.
 - **A whole column missing → the `HIDDEN` tray; cards missing inside the columns → the chip
   row; the archive → "N archived", in the tray or the head of the column short of it.**
 - **Within a facet OR, between facets AND.** A section's key is not its query field — three

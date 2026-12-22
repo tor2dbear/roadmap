@@ -163,4 +163,33 @@ export async function run({ open, origin, browser }) {
     eq((await store(p)).all, { done: "1", sort: "title" }, "och att bara titta skrev ingenting");
     await open.closeAll();
   }
+
+  group("vad en visningslänk äger avgörs av vad den ändrar");
+  {
+    const seeded = async (q) => {
+      const p = await open("");
+      await p.evaluate(() => localStorage.setItem("roadmap-display", JSON.stringify({ __v: 2, all: { done: "1", sort: "title" } })));
+      await p.goto(p.url().replace(/[?#].*$/, "") + q);
+      await p.waitForTimeout(400);
+      return p;
+    };
+    // A key that changes nothing is rewritten away; its reload got the memory back, so the
+    // first open must get it too.
+    for (const q of ["?sort=bogus", "?group=status", "?layout=list"]) {
+      const p = await seeded(q);
+      ok(/done=1/.test(await p.evaluate(() => location.search)), `${q}: läsarens eget minne gäller`);
+      await open.closeAll();
+    }
+    // The pressed row counts with the board in front of you.
+    const p = await seeded("?group=repo");
+    const s = await p.evaluate(() => ({
+      cards: document.querySelectorAll("#board [data-id]").length,
+      row: Number((document.querySelector(".focusbtn.focus-all .focus-n") || {}).textContent),
+    }));
+    eq(s.row, s.cards, `All pucks-raden räknar tavlan (${JSON.stringify(s)})`);
+    // A knob on a display link adopts the link's board — documented, not merged.
+    await choose(p, "Grouping", "Agent");
+    eq((await store(p)).all, { group: "agent" }, "en ratt på länken tar länkens tavla som minne");
+    await open.closeAll();
+  }
 }
