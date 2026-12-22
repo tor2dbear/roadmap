@@ -1226,9 +1226,10 @@
   //
   // **Three levels, and the order is the contract: the URL wins, then the view's memory,
   // then the board's defaults.** A shared link is what the product promises — it has to
-  // draw the same board for whoever opens it — so a link that names a setting beats the
-  // memory and, as `applyParams` already said, is never written into it: someone else's
-  // view must not quietly become yours.
+  // draw the same board for whoever opens it — so a link that names *any* display setting
+  // owns the whole display (`readUrl`: the memory is not laid under it), and, as
+  // `applyParams` already said, is never written into it: someone else's view must not
+  // quietly become yours. A link naming no display key is a place, and gets the memory.
   var DISPLAY_STORE = "roadmap-display";
   // Every key in `VIEW_KEYS` except the two that are not display. `view` is the view's
   // own identity — it is what the memory is keyed *by*. `q` is the filter, which
@@ -1516,7 +1517,15 @@
     // has a memory like every other.
     var focus = canonicalView(got.view || "all");
     if (!VIEWS[focus]) focus = "all";
-    restoreDisplay(focus);
+    // A link that names *any* display key owns the whole display: what it leaves out is the
+    // default, not the reader's memory. Per key, the reader's memory filled the gaps — the
+    // board's writer only spells non-defaults, so no link could say "archive off" — and
+    // `?group=repo` from a colleague opened with the reader's own archive and sort under
+    // it: different cards, under a link that was an answer. A link naming none of them —
+    // `?view=ready`, `?q=tag:ui`, a bookmark — is a place, and opens as you left it.
+    var ownsDisplay = DISPLAY_KEYS.some(function (k) { return got[k] != null; });
+    if (ownsDisplay) { clearDisplay(); refreshDisplayDot(); }
+    else restoreDisplay(focus);
     applyParams(got);
   }
   // Every display key back to the board's own default. Split out of `applyParams`'s

@@ -142,4 +142,25 @@ export async function run({ open, origin, browser }) {
     eq(s.repos, s.cards, `repo-raderna räknar det tavlan visar (${JSON.stringify(s)})`);
     await open.closeAll();
   }
+
+  group("en länk som nämner visningen äger hela visningen");
+  {
+    // The reader's memory filled what a link left out: `?group=repo` from a colleague
+    // opened with the reader's own archive and sort under it.
+    const p = await open("");
+    await p.evaluate(() => localStorage.setItem("roadmap-display", JSON.stringify({ __v: 2, all: { done: "1", sort: "title" } })));
+    await p.goto(p.url().replace(/[?#].*$/, "") + "?group=repo");
+    await p.waitForTimeout(400);
+    const s = await p.evaluate(() => ({
+      url: location.search,
+      archived: [...document.querySelectorAll("#board [data-id]")].filter((e) => window.__ROADMAP__.items.find((i) => i.id === e.dataset.id).status === "done").length,
+    }));
+    eq(s, { url: "?group=repo", archived: 0 }, "samma tavla som avsändaren: bara gruppering, inget arkiv");
+    // A place — no display key — still opens as the reader left it.
+    await p.goto(p.url().replace(/[?#].*$/, ""));
+    await p.waitForTimeout(400);
+    ok(/done=1/.test(await p.evaluate(() => location.search)), "en länk utan visning öppnar ens eget minne");
+    eq((await store(p)).all, { done: "1", sort: "title" }, "och att bara titta skrev ingenting");
+    await open.closeAll();
+  }
 }
