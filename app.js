@@ -7676,7 +7676,13 @@
       // row's number disagreed with the board it named. Only that row — every other row, and
       // the repo and agent rows (`placeCounts`), count where a click would take you, which is
       // the memory, since a click restores it.
-      var showing = k === state.focus && !state.fromView ? !!state.showDone : willShowDone(k);
+      //
+      // "The row you are standing in" is the *pressed* row, by the sidebar's own predicate
+      // (`buildFocusControl`): inside a place or a saved view no built-in row is pressed,
+      // and All pucks counted the board's archive while its click restored the memory's
+      // (Codex, #89).
+      var pressed = k === state.focus && !state.fromView && !placeActive() && !activeSavedView();
+      var showing = pressed ? !!state.showDone : willShowDone(k);
       qs[k] = parseQuery(VIEWS[k]).concat(ARCHIVABLE[k] && !showing ? [NOT_DONE] : []);
     });
     DATA.items.forEach(function (it) {

@@ -200,4 +200,20 @@ export async function run({ open, origin, browser }) {
     eq((await store(p)).all, { group: "agent" }, "en ratt på länken tar länkens tavla som minne");
     await open.closeAll();
   }
+
+  group("i en plats räknar ingen inbyggd rad med tavlans arkiv");
+  {
+    // No built-in row is pressed inside a place, so All pucks counts where its click goes:
+    // the memory's archive (Codex, #89).
+    const p = await open("");
+    await p.evaluate(() => localStorage.setItem("roadmap-display", JSON.stringify({ __v: 2, all: { done: "1" } })));
+    const count = () => p.evaluate(() => (document.querySelector(".focusbtn.focus-all .focus-n") || {}).textContent);
+    await p.reload();
+    await p.waitForTimeout(400);
+    const there = await count();
+    await p.goto(p.url().replace(/[?#].*$/, "") + "?q=" + encodeURIComponent("repo:acme/alpha") + "&group=repo");
+    await p.waitForTimeout(400);
+    eq(await count(), there, "All pucks räknar som klicket visar");
+    await open.closeAll();
+  }
 }
