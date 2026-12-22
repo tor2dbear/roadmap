@@ -26,6 +26,8 @@ on:
       - "templates/**"
       - ".assetsignore"
       - "scripts/check-mirror.mjs"
+      - "scripts/check-export.mjs"
+      - "scripts/check-bundle.mjs"
   workflow_dispatch:
     inputs:
       overwrite_product:
@@ -64,7 +66,9 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         uses: actions/setup-node@v7
         with:
-          node-version: 20
+          # 22, as etapp-site's own CI: the site's suite is run below with a glob, which
+          # `node --test` takes from 21 on.
+          node-version: 22
 
       - name: Mirror the product → tor2dbear/etapp
         if: steps.gate.outputs.run == 'true'
@@ -74,6 +78,12 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/export-product.mjs "$RUNNER_TEMP/etapp-new"
+          # Does the product run? The export going green said only that it ran. A failure here
+          # stops the push: a broken product is not published, and etapp waits for the fix.
+          node scripts/check-export.mjs "$RUNNER_TEMP/etapp-new"
+          # And do its dependencies resolve? A dry run, not `npm ci`: the product has no
+          # lockfile, on purpose, and nothing is installed.
+          (cd "$RUNNER_TEMP/etapp-new" && npm install --dry-run --no-audit --no-fund --ignore-scripts >/dev/null)
           # History, not a single commit: the guard below walks back to the last mirror run.
           # Treeless-of-blobs keeps it light.
           git clone --filter=blob:none "https://x-access-token:${TOKEN}@github.com/tor2dbear/etapp.git" "$RUNNER_TEMP/etapp"
@@ -147,6 +157,11 @@ jobs:
           # harvest.mjs reaches the demo by the same push that adds it.
           ROADMAP_HARVEST="$PWD/scripts/harvest.mjs" node "$RUNNER_TEMP/site/demo/data/build.mjs"
           cd "$RUNNER_TEMP/site"
+          # The site's own guard and suite, on the site as this run would push it — the guard's
+          # rulebook and the board files are this repo's, and the site cannot review them before
+          # they land. A failure stops the push; the site keeps what it had.
+          node scripts/check-bundle.mjs
+          node --test "tests/**/*.test.mjs"
           git config user.name "roadmap-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A

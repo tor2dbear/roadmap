@@ -72,6 +72,13 @@ work it would destroy, judged by content, so a revert or work already moved here
 itself. The product's own harvest, workflows and instance config are not counted. The demo
 refresh runs regardless. `overwrite_product` on a manual run discards the work on purpose.
 
+**And it refuses to publish a product that does not run.** Green used to mean the export ran,
+not that its result runs, and nothing read the product afterwards. `scripts/check-export.mjs`
+now checks the generated directory before the push: the files a fork needs, the JSON, every
+file's syntax, the npm scripts' targets, an offline harvest of the example puck, the CLI and
+the bundle guard; then `npm install --dry-run`. The site's push waits for the site's own guard
+and suite. A failure stops that push and leaves the repo as it was (`produktspegeln-ar-obevakad`).
+
 `.github/workflows/sync-product.yml` drives both code arrows on a push to `main`
 that touches the tool: an rsync to `etapp` (personal config swapped for generic
 examples), then `app.js` / `format.js` / `styles.css` / `index.html` / `fonts/` copied into

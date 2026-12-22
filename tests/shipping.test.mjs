@@ -260,4 +260,32 @@ export async function run() {
     const rules = await readFile(ROOT + "scripts/lib/bundle-guard.mjs", "utf8");
     ok(!/^(export )?const SERVED\b/m.test(rules), "regelverket har ingen egen SERVED-karta");
   }
+
+  group("speglingen publicerar ingen trasig produkt");
+  {
+    // The mirror pushed tor2dbear/etapp on the export's word: green meant it ran, not that the
+    // result runs. check-export.mjs runs the product, and the workflow runs it before the push.
+    const { checkExport } = await import("../scripts/check-export.mjs");
+    const { execFileSync } = await import("node:child_process");
+    const { mkdtemp, rm, unlink } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const out = await mkdtemp(tmpdir() + "/export-");
+    try {
+      execFileSync(process.execPath, [ROOT + "scripts/export-product.mjs", out], { stdio: "ignore" });
+      eq(await checkExport(out), [], "en färsk export går att köra");
+      await unlink(out + "/format.js");
+      ok((await checkExport(out)).includes("missing format.js"), "och en export utan format.js stoppas");
+    } finally {
+      await rm(out, { recursive: true, force: true });
+    }
+    const sync = await readFile(ROOT + ".github/workflows/sync-product.yml", "utf8");
+    const pushes = [...sync.matchAll(/^\s+git push\s*$/gm)].map((m) => m.index);
+    eq(pushes.length, 2, "två pushar: produkten och sajten");
+    const productCheck = sync.indexOf('node scripts/check-export.mjs "$RUNNER_TEMP/etapp-new"');
+    ok(productCheck >= 0 && productCheck < pushes[0], "produkten kontrolleras före sin push");
+    const siteGuard = sync.lastIndexOf("node scripts/check-bundle.mjs");
+    const siteTests = sync.indexOf('node --test "tests/**/*.test.mjs"');
+    ok(siteGuard > pushes[0] && siteGuard < pushes[1] && siteTests > pushes[0] && siteTests < pushes[1],
+      "och sajtens vakt och svit körs före sajtens push");
+  }
 }
