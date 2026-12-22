@@ -362,12 +362,18 @@ mkdir -p "\${@: -1}"
         "och token står aldrig i URL:en");
       ok(!/Could not clone/.test(withToken.out), "så den privata källan klonas");
 
+      ok(withToken.out.includes("::add-mask::" + Buffer.from("x-access-token:s3cret-token").toString("base64")),
+        "och headerns kodade form maskeras också");
+
+      // Without a token the run still fails — a board published with a project missing is
+      // worse than the last good one, and nothing here compares against what was live — but
+      // only after every source is tried, and with a message that names the fix.
       const without = await runStep("");
-      ok(!without.died, "steget dör inte på en källa det inte kan klona");
+      ok(without.died, "utan token stoppas körningen, så tavlan står kvar på senaste goda deploy");
       ok(without.calls.every((c) => !c.some((a) => /AUTHORIZATION/.test(a))), "utan token skickas ingen header");
-      ok(/::warning::Could not clone acme\/private — private sources need a SOURCES_TOKEN/.test(without.out),
-        "en privat källa utan token ger en varning som säger vad som saknas");
-      ok(without.calls.some((c) => c.some((a) => a.includes("acme/public"))), "och de andra källorna klonas ändå");
+      ok(/::error::Could not clone acme\/private — a private source needs a SOURCES_TOKEN/.test(without.out),
+        "och felet säger vad som saknas");
+      ok(without.calls.some((c) => c.some((a) => a.includes("acme/public"))), "efter att alla källor har provats");
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }

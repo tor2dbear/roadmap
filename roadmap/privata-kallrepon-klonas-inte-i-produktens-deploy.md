@@ -83,14 +83,20 @@ into the product's `pages.yml`, as `sync.yml` here already did:
 
 - `SOURCES_TOKEN` is sent as an `extraheader` via `clone -c`, never in the URL. That also
   covers the blobs a treeless clone fetches later.
-- An unclonable source is skipped with a warning naming `SOURCES_TOKEN`; the step no longer
-  dies.
+- Every source is tried. An unclonable one then stops the run with an `::error::` that names
+  `SOURCES_TOKEN`, and the board stays on its last good deploy. The workshop skips instead,
+  because its harvest compares against the live board (`ROADMAP_PREVIOUS_URL`). The product
+  has nothing to compare against, so a skip there would publish a board with a project
+  silently missing.
 - The harvest gets `SOURCES_TOKEN || GITHUB_TOKEN` for issue states.
+- Both the token and its base64 header form are masked.
 
-The product's README says how to mint the token, and that the board is public. The workshop
-README said "add a `GITHUB_TOKEN` secret", which was wrong. `tests/shipping.test.mjs` runs the
-generated step in bash against a stub `git`, with and without a token. It fails on the old
-step.
+The workshop README said "add a `GITHUB_TOKEN` secret", which was wrong; it now names
+`SOURCES_TOKEN`. `tests/shipping.test.mjs` runs the generated step in bash against a stub
+`git`, with and without a token. It fails on the old step.
+
+The product README does **not** mention the token yet, because it would describe a workflow
+etapp does not have (below).
 
 **What is left: the generator's workflows never reach tor2dbear/etapp.** The mirror excludes
 `.github/workflows`, because `SYNC_TOKEN` has no `workflow` scope. So etapp still runs its own

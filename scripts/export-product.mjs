@@ -146,20 +146,31 @@ jobs:
           # treeless clone fetches later are authenticated too.
           auth=()
           if [ -n "\${SOURCES_TOKEN:-}" ]; then
+            basic=$(printf 'x-access-token:%s' "$SOURCES_TOKEN" | base64 -w0)
+            # Both forms: the encoded one is as good as the token to anyone who reads it.
             echo "::add-mask::$SOURCES_TOKEN"
-            auth=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$SOURCES_TOKEN" | base64 -w0)")
+            echo "::add-mask::$basic"
+            auth=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic")
           fi
+          failed=()
           repos=$(node -e "for (const s of require('./sources.json').sources) console.log(s.repo, s.branch || require('./sources.json').defaultBranch || 'main')")
           while read -r repo branch; do
             [ -z "$repo" ] && continue
             echo "Cloning $repo@$branch"
-            # One source that cannot be cloned must not take the board down: it is skipped
-            # with a warning that names the likely cause, and every other source deploys.
             git clone "\${auth[@]}" --filter=blob:none --branch "$branch" \\
               "https://github.com/$repo" "$RUNNER_TEMP/sources/$repo" \\
               || git clone "\${auth[@]}" --filter=blob:none "https://github.com/$repo" "$RUNNER_TEMP/sources/$repo" \\
-              || echo "::warning::Could not clone $repo — private sources need a SOURCES_TOKEN secret with read access; or it was renamed or deleted. Skipped; the board deploys without it."
+              || failed+=("$repo")
           done <<< "$repos"
+          # Every source is tried, then a failure stops the run: the board stays on its last
+          # good deploy rather than publishing one with a project missing, since nothing
+          # here compares against what was live. The message says what to fix.
+          if [ \${#failed[@]} -gt 0 ]; then
+            for repo in "\${failed[@]}"; do
+              echo "::error::Could not clone $repo — a private source needs a SOURCES_TOKEN secret with Contents: read on it; otherwise it was renamed or deleted."
+            done
+            exit 1
+          fi
       - name: Harvest
         env:
           ROADMAP_LOCAL_ROOT: \${{ runner.temp }}/sources
@@ -268,12 +279,6 @@ each repo (roadmap/*.md)  ──harvest──▶  data/roadmap.json · ROADMAP.m
 That's it. The included workflow harvests your repos hourly (and on every push) and
 publishes to GitHub Pages — no other account, no secrets, nothing to run. A
 **custom domain** (optional, free) goes under Settings → Pages.
-
-**Private source repos** need one secret, \`SOURCES_TOKEN\`: a fine-grained token with
-*Contents: read* (and *Issues: read*, for linked issues) on those repos. The built-in
-\`GITHUB_TOKEN\` reads only this repo, so without it a private source is skipped with a
-warning in the run. Mind that the board is public: a private source's pucks are published
-on it.
 
 **Prefer Cloudflare Workers?** Deploy with \`npm run deploy\` (\`wrangler.jsonc\`) —
 the npm script runs the bundle guard first, a bare \`wrangler deploy\` does not
