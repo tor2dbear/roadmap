@@ -187,6 +187,14 @@ export async function run({ open, origin, browser }) {
       row: Number((document.querySelector(".focusbtn.focus-all .focus-n") || {}).textContent),
     }));
     eq(s.row, s.cards, `All pucks-raden räknar tavlan (${JSON.stringify(s)})`);
+    // …but a repo row counts where a click takes you, which restores the memory (Codex, #89).
+    const alphaHere = await p.evaluate(() => (document.querySelector('.chip.repo[data-repo="acme/alpha"] .n') || {}).textContent);
+    const q = await open("");
+    await q.evaluate(() => localStorage.setItem("roadmap-display", JSON.stringify({ __v: 2, all: { done: "1", sort: "title" } })));
+    await q.reload();
+    await q.waitForTimeout(400);
+    const alphaThere = await q.evaluate(() => (document.querySelector('.chip.repo[data-repo="acme/alpha"] .n') || {}).textContent);
+    eq(alphaHere, alphaThere, "repo-raden räknar som klicket visar, med arkivet ur minnet");
     // A knob on a display link adopts the link's board — documented, not merged.
     await choose(p, "Grouping", "Agent");
     eq((await store(p)).all, { group: "agent" }, "en ratt på länken tar länkens tavla som minne");

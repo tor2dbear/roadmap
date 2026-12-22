@@ -1420,13 +1420,7 @@
   // `state.showDone` for a row you are not standing in makes the number a promise the
   // click immediately breaks. Which is the very failure `goToPlace` already names one
   // screen down, about clearing the agent while landing on a repo.
-  // The view you are standing in counts with the board in front of you: under a link that
-  // owns the display (`readUrl`), its memory is not what is drawn, and the pressed row's
-  // number disagreed with the board it named.
-  function willShowDone(focus) {
-    if (focus === state.focus && !state.fromView) return !!state.showDone;
-    return displayMemory(focus).done === "1";
-  }
+  function willShowDone(focus) { return displayMemory(focus).done === "1"; }
   // Put the board's display back to what `focus` was left in, over the board's defaults
   // for whatever it was never given. A view you have never set up therefore opens at the
   // defaults rather than inheriting the last one: inheritance is the contagion being
@@ -7666,7 +7660,13 @@
       // pucks row advertised a number its own click would not produce — and
       // `viewsShown` gates on these, so a row could vanish while its memory would have
       // filled it.
-      qs[k] = parseQuery(VIEWS[k]).concat(ARCHIVABLE[k] && !willShowDone(k) ? [NOT_DONE] : []);
+      // Except the row you are standing in, which counts the board in front of you: under a
+      // link that owns the display (`readUrl`) that is not the view's memory, and the pressed
+      // row's number disagreed with the board it named. Only that row — every other row, and
+      // the repo and agent rows (`placeCounts`), count where a click would take you, which is
+      // the memory, since a click restores it.
+      var showing = k === state.focus && !state.fromView ? !!state.showDone : willShowDone(k);
+      qs[k] = parseQuery(VIEWS[k]).concat(ARCHIVABLE[k] && !showing ? [NOT_DONE] : []);
     });
     DATA.items.forEach(function (it) {
       Object.keys(qs).forEach(function (k) { if (runQuery(it, qs[k])) c[k]++; });

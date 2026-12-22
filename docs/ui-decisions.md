@@ -1389,7 +1389,8 @@ never whether display can be per view but why only the saved ones had it.
   would draw a different board), and `?layout=list` is how to read a board, not which. A knob
   turned on a display link adopts the link's whole display as the view's memory — the
   reader's own archive under it is replaced, not merged, because what is stored is what is on
-  screen. And the pressed sidebar row counts with the board in front of you (`willShowDone`).
+  screen. And the pressed sidebar row counts with the board in front of you (`viewCounts`); every
+  other row, repos and agents included, counts where a click would take you — the memory.
 
 - **What it settles.** "Display preferences persist (they're settings, not a transient
   filter)" stands — *narrowed*, not dropped. A setting still persists; what it persists to
