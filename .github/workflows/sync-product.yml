@@ -26,6 +26,8 @@ on:
       - "templates/**"
       - ".assetsignore"
       - "scripts/check-mirror.mjs"
+      - "scripts/check-export.mjs"
+      - "scripts/check-bundle.mjs"
   workflow_dispatch:
     inputs:
       overwrite_product:
@@ -64,6 +66,8 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         uses: actions/setup-node@v7
         with:
+          # 20: the product's own runtime (`engines: >=20`, its pages.yml pins 20), so the check
+          # below runs it on the Node a fork runs it on. The site step sets up 22 for itself.
           node-version: 20
 
       - name: Mirror the product → tor2dbear/etapp
@@ -103,6 +107,14 @@ jobs:
           git config user.name "roadmap-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
+          # Does the product run? Checked on the tree about to be committed, not on the export:
+          # the rsync keeps etapp's own sources.json, board.config.json and wrangler.jsonc, and
+          # those are what a fork gets. The export going green said only that it ran. A failure
+          # here stops the push: a broken product is not published, and etapp waits for the fix.
+          node "$GITHUB_WORKSPACE/scripts/check-export.mjs" "$RUNNER_TEMP/etapp"
+          # And do its dependencies resolve? A dry run, not `npm ci`: the product has no
+          # lockfile, on purpose, and nothing is installed.
+          (npm install --dry-run --no-audit --no-fund --ignore-scripts >/dev/null)
           if git diff --cached --quiet; then
             echo "etapp already up to date."
           else
@@ -112,6 +124,14 @@ jobs:
 
       # A separate arrow: the product guard refusing must not freeze the demo too.
       # `always()` drops the implicit success() of the step above.
+      # The site's own CI runs 22, and its suite is started with a glob, which `node --test`
+      # takes from 21 on.
+      - name: Setup Node for the site
+        if: always() && steps.gate.outputs.run == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
       - name: Refresh demo board → tor2dbear/etapp-site
         if: always() && steps.gate.outputs.run == 'true'
         env:
@@ -147,6 +167,11 @@ jobs:
           # harvest.mjs reaches the demo by the same push that adds it.
           ROADMAP_HARVEST="$PWD/scripts/harvest.mjs" node "$RUNNER_TEMP/site/demo/data/build.mjs"
           cd "$RUNNER_TEMP/site"
+          # The site's own guard and suite, on the site as this run would push it — the guard's
+          # rulebook and the board files are this repo's, and the site cannot review them before
+          # they land. A failure stops the push; the site keeps what it had.
+          node scripts/check-bundle.mjs
+          node --test "tests/**/*.test.mjs"
           git config user.name "roadmap-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A

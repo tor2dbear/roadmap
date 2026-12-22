@@ -1,8 +1,8 @@
 ---
 title: Vakten underhålls i två kopior
-status: later
+status: done
 tags: [tooling, ci]
-updated: 2026-08-31
+updated: 2026-12-22
 ---
 
 ## Goal
@@ -86,3 +86,26 @@ som står mellan repot och en publicering.
   egen kommentar säger att inget i `SERVED` *måste* finnas (en instans utan `_headers`
   är inte trasig). Sajtens nya svit kollar det för sitt eget repo; frågan är om det hör
   hemma i vakten själv.
+
+## Outcome
+
+**2026-12-22.** The guard is two files.
+
+- **`scripts/lib/bundle-guard.mjs`** is the rulebook: the matcher, the walk, the three readings
+  and the report. There is one copy, in this repo. It reaches tor2dbear/etapp with `scripts/lib/`
+  and tor2dbear/etapp-site through the mirror, beside the demo.
+- **`scripts/check-bundle.mjs`** in each repo is that repo's `SERVED` map and a call into the
+  rules: `bundleGuard(SERVED)` and `runGuard(import.meta.url, guard)`. What a repo publishes is
+  its own statement, so the map stays in that repo.
+
+Delivered in two PRs:
+
+- **#91 (this repo).** The split, the mirror copy, and tests that the map imports only the rules
+  and the rules hold no `SERVED`.
+- **tor2dbear/etapp-site#16.** The site switched to the mirrored rulebook. Its test holds that
+  `check-bundle.mjs` defines no rules itself. Its AGENTS.md now says the rules are reviewed here,
+  security review included.
+
+The mirror now runs the site's guard and suite before it pushes (`produktspegeln-ar-obevakad`).
+A change to the rules that would break the site therefore stops there and does not land.
+

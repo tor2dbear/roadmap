@@ -1,8 +1,8 @@
 ---
 title: Produktspegeln är obevakad
-status: later
+status: done
 tags: [ci, product]
-updated: 2026-08-29
+updated: 2026-12-22
 ---
 
 ## Goal
@@ -71,3 +71,35 @@ exporten valt bort.
   ligger på den här brädans egen fixtur och data.
 - Samma fråga gäller `etapp-site/demo/` — den speglas också och har heller ingen
   verifiering. Ett steg som täcker båda, eller två?
+
+## Outcome
+
+**2026-12-22.** `scripts/check-export.mjs` runs the generated product before the mirror pushes it:
+
+- the files a fork cannot run without exist;
+- `package.json`, `sources.json` and `board.config.json` parse;
+- every npm script that runs a file names one that was exported;
+- every `.js`/`.mjs` passes `node --check`;
+- the harvester produces the product's own example puck offline, from a fake source read through
+  `ROADMAP_LOCAL_ROOT`;
+- the `roadmap` CLI lists that puck;
+- the bundle guard passes on the export.
+
+Then `npm install --dry-run` checks that the dependencies resolve. It is not `npm ci`, because
+there is no lockfile, on purpose. `tests/shipping.test.mjs` exports, checks, breaks the export
+and checks again, and holds that the workflow runs the check before the push.
+
+The open questions:
+
+- **Stop or flag?** Stop. A failure stops that push, and the product keeps what it had until
+  the export is fixed. Drift is the price, and it is the right one: a broken product is worse
+  than an old one.
+- **Which of the instance's suite?** None of it directly. Most of it runs on this board's
+  fixture. The check asks what a fork does first: install, harvest, run the CLI, deploy past the
+  guard. There is no browser, because the board files are byte-for-byte copies this repo's suite
+  already renders, and the export can only break them by dropping them, which the file check
+  catches.
+- **The demo too?** Yes, in its own step, since it is a separate arrow. The site's push now waits
+  for the site's own bundle guard and test suite, run on the site as the mirror would push it.
+  That covers the board files and the guard's rulebook, which arrive there unreviewed by the site.
+

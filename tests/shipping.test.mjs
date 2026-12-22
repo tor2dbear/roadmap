@@ -260,4 +260,51 @@ export async function run() {
     const rules = await readFile(ROOT + "scripts/lib/bundle-guard.mjs", "utf8");
     ok(!/^(export )?const SERVED\b/m.test(rules), "regelverket har ingen egen SERVED-karta");
   }
+
+  group("speglingen publicerar ingen trasig produkt");
+  {
+    // The mirror pushed tor2dbear/etapp on the export's word: green meant it ran, not that the
+    // result runs. check-export.mjs runs the product, and the workflow runs it before the push.
+    const { checkExport } = await import("../scripts/check-export.mjs");
+    const { execFileSync } = await import("node:child_process");
+    const { mkdtemp, rm, unlink } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const out = await mkdtemp(tmpdir() + "/export-");
+    try {
+      execFileSync(process.execPath, [ROOT + "scripts/export-product.mjs", out], { stdio: "ignore" });
+      eq(await checkExport(out), [], "en färsk export går att köra");
+      await unlink(out + "/format.js");
+      ok((await checkExport(out)).includes("missing format.js"), "och en export utan format.js stoppas");
+      // Through a symlink: every script decides whether it is the entry point by its real
+      // path, and the guard used to return early there and count as a pass.
+      const { symlink, writeFile } = await import("node:fs/promises");
+      execFileSync(process.execPath, [ROOT + "scripts/export-product.mjs", out], { stdio: "ignore" });
+      await writeFile(out + "/leak.txt", "x");
+      await symlink(out, out + "-link");
+      ok((await checkExport(out + "-link")).some((p) => /bundle guard/.test(p)), "en lösfil fångas också genom en symlänk");
+      await rm(out + "-link", { force: true });
+      // And the script itself, started through a symlinked checkout: it used to compare a URL
+      // built from argv with import.meta.url, miss, and exit 0 having checked nothing.
+      await symlink(ROOT, out + "-repo");
+      let code = 0;
+      try { execFileSync(process.execPath, [out + "-repo/scripts/check-export.mjs"], { stdio: "ignore" }); }
+      catch (e) { code = e.status; }
+      eq(code, 2, "check-export genom en symlänk kör (och kräver en katalog) i stället för att tyst lyckas");
+      await rm(out + "-repo", { force: true });
+    } finally {
+      await rm(out, { recursive: true, force: true });
+    }
+    const sync = await readFile(ROOT + ".github/workflows/sync-product.yml", "utf8");
+    const pushes = [...sync.matchAll(/^\s+git push\s*$/gm)].map((m) => m.index);
+    eq(pushes.length, 2, "två pushar: produkten och sajten");
+    // On the tree the rsync built and is about to commit — etapp keeps its own config — not
+    // on the export alone.
+    const productCheck = sync.indexOf('node "$GITHUB_WORKSPACE/scripts/check-export.mjs" "$RUNNER_TEMP/etapp"');
+    ok(productCheck > sync.indexOf("rsync -a --delete"), "kontrollen körs på trädet som pushas, efter rsync");
+    ok(productCheck >= 0 && productCheck < pushes[0], "produkten kontrolleras före sin push");
+    const siteGuard = sync.lastIndexOf("node scripts/check-bundle.mjs");
+    const siteTests = sync.indexOf('node --test "tests/**/*.test.mjs"');
+    ok(siteGuard > pushes[0] && siteGuard < pushes[1] && siteTests > pushes[0] && siteTests < pushes[1],
+      "och sajtens vakt och svit körs före sajtens push");
+  }
 }
