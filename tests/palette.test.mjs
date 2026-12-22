@@ -125,4 +125,41 @@ export async function run({ open }) {
     eq(await p.locator(".pop, .sheet").count(), 0, "ingen väljare öppnas");
     await open.closeAll();
   }
+
+  group("paletten lämnar tillbaka fokus, och ✕ tar bara texten");
+  {
+    // The hidden box kept focus when a key in it closed the palette.
+    const p = await open("");
+    await p.locator(".focusbtn").first().focus();
+    const before = await p.evaluate(() => document.activeElement.textContent.trim().slice(0, 20));
+    await palette(p);
+    await p.keyboard.type("x");
+    await p.keyboard.press("Escape");
+    await p.waitForTimeout(250);
+    eq(await p.evaluate(() => document.activeElement && document.activeElement.textContent.trim().slice(0, 20)), before, "fokus tillbaka där det var");
+    await open.closeAll();
+    // ✕ cleared every filter; then Escape put the link's text back without them.
+    const r = await open(q("ui status:now"));
+    await palette(r);
+    await r.locator("#searchClear").dispatchEvent("pointerdown");
+    await r.waitForTimeout(200);
+    await r.keyboard.press("Escape");
+    await r.waitForTimeout(250);
+    eq(await query(r), "status:now", "✕ tog texten, filtret står kvar");
+    await open.closeAll();
+  }
+
+  group("Enter som bekräftar en IME-komposition väljer ingen rad");
+  {
+    const p = await open("", { token: true, github: githubStub().handler });
+    await p.waitForTimeout(300);
+    await palette(p);
+    await p.keyboard.type("ship");
+    await p.waitForTimeout(250);
+    await p.evaluate(() => document.getElementById("search").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, keyCode: 229, bubbles: true })));
+    await p.waitForTimeout(250);
+    const s = await p.evaluate(() => ({ palette: !document.getElementById("cmdkOverlay").hidden, panel: document.body.classList.contains("modal-open"), hash: location.hash }));
+    eq(s, { palette: true, panel: false, hash: "" }, "paletten står kvar och inget valdes");
+    await open.closeAll();
+  }
 }

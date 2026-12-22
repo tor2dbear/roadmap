@@ -8813,7 +8813,10 @@
     if (spell(keep.concat(text)) !== spell(parseQuery(state.query))) setQueryTerms(keep.concat(text));
     paletteText = [];
     hideSuggestions();
-    // Back to where focus was, if nothing has taken it: the palette left it on <body>.
+    // Back to where focus was, if nothing has taken it: the palette left it on <body>. The
+    // hidden box still holds focus at this point when a key in it closed the palette, so it
+    // lets go first — which is also what puts an iOS keyboard away.
+    if (document.activeElement === searchInput) searchInput.blur();
     var back = cmdkReturn;
     cmdkReturn = null;
     if (back && back.isConnected && back !== searchInput && (!document.activeElement || document.activeElement === document.body)) {
@@ -9072,13 +9075,19 @@
   searchClear.addEventListener("pointerdown", function (e) {
     e.preventDefault();
     searchInput.value = "";
-    state.query = "";
-    renderBoard();
+    // The text the box holds, not every filter behind it: the box never showed those, and a
+    // ✕ inside it that also took `status:now` away was more than it said. And for good —
+    // the text from when the palette opened is not brought back on close either.
+    paletteText = [];
+    setQueryTerms(parseQuery(state.query).filter(function (t) { return t.field !== "text" || t.neg; }));
     hideSuggestions();
     updateSearchClear();
     searchInput.focus();
   });
   searchInput.addEventListener("keydown", function (e) {
+    // Enter or an arrow that confirms or moves an input method's candidate is the IME's:
+    // it chose the highlighted row (a capture, mid-word) or closed the palette.
+    if (composing(e)) return;
     var n = suggestItems.length;
     if (e.key === "ArrowDown" && n) {
       e.preventDefault();
