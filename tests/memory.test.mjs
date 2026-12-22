@@ -142,4 +142,62 @@ export async function run({ open, origin, browser }) {
     eq(s.repos, s.cards, `repo-raderna räknar det tavlan visar (${JSON.stringify(s)})`);
     await open.closeAll();
   }
+
+  group("en länk som nämner visningen äger hela visningen");
+  {
+    // The reader's memory filled what a link left out: `?group=repo` from a colleague
+    // opened with the reader's own archive and sort under it.
+    const p = await open("");
+    await p.evaluate(() => localStorage.setItem("roadmap-display", JSON.stringify({ __v: 2, all: { done: "1", sort: "title" } })));
+    await p.goto(p.url().replace(/[?#].*$/, "") + "?group=repo");
+    await p.waitForTimeout(400);
+    const s = await p.evaluate(() => ({
+      url: location.search,
+      archived: [...document.querySelectorAll("#board [data-id]")].filter((e) => window.__ROADMAP__.items.find((i) => i.id === e.dataset.id).status === "done").length,
+    }));
+    eq(s, { url: "?group=repo", archived: 0 }, "samma tavla som avsändaren: bara gruppering, inget arkiv");
+    // A place — no display key — still opens as the reader left it.
+    await p.goto(p.url().replace(/[?#].*$/, ""));
+    await p.waitForTimeout(400);
+    ok(/done=1/.test(await p.evaluate(() => location.search)), "en länk utan visning öppnar ens eget minne");
+    eq((await store(p)).all, { done: "1", sort: "title" }, "och att bara titta skrev ingenting");
+    await open.closeAll();
+  }
+
+  group("vad en visningslänk äger avgörs av vad den ändrar");
+  {
+    const seeded = async (q) => {
+      const p = await open("");
+      await p.evaluate(() => localStorage.setItem("roadmap-display", JSON.stringify({ __v: 2, all: { done: "1", sort: "title" } })));
+      await p.goto(p.url().replace(/[?#].*$/, "") + q);
+      await p.waitForTimeout(400);
+      return p;
+    };
+    // A key that changes nothing is rewritten away; its reload got the memory back, so the
+    // first open must get it too.
+    for (const q of ["?sort=bogus", "?group=status", "?layout=list"]) {
+      const p = await seeded(q);
+      ok(/done=1/.test(await p.evaluate(() => location.search)), `${q}: läsarens eget minne gäller`);
+      await open.closeAll();
+    }
+    // The pressed row counts with the board in front of you.
+    const p = await seeded("?group=repo");
+    const s = await p.evaluate(() => ({
+      cards: document.querySelectorAll("#board [data-id]").length,
+      row: Number((document.querySelector(".focusbtn.focus-all .focus-n") || {}).textContent),
+    }));
+    eq(s.row, s.cards, `All pucks-raden räknar tavlan (${JSON.stringify(s)})`);
+    // …but a repo row counts where a click takes you, which restores the memory (Codex, #89).
+    const alphaHere = await p.evaluate(() => (document.querySelector('.chip.repo[data-repo="acme/alpha"] .n') || {}).textContent);
+    const q = await open("");
+    await q.evaluate(() => localStorage.setItem("roadmap-display", JSON.stringify({ __v: 2, all: { done: "1", sort: "title" } })));
+    await q.reload();
+    await q.waitForTimeout(400);
+    const alphaThere = await q.evaluate(() => (document.querySelector('.chip.repo[data-repo="acme/alpha"] .n') || {}).textContent);
+    eq(alphaHere, alphaThere, "repo-raden räknar som klicket visar, med arkivet ur minnet");
+    // A knob on a display link adopts the link's board — documented, not merged.
+    await choose(p, "Grouping", "Agent");
+    eq((await store(p)).all, { group: "agent" }, "en ratt på länken tar länkens tavla som minne");
+    await open.closeAll();
+  }
 }

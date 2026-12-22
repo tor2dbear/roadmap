@@ -1376,6 +1376,22 @@ never whether display can be per view but why only the saved ones had it.
 > **Three levels, and the order is the contract: the URL wins, then the view's memory, then
 > the board's defaults.**
 
+- **A link that names any display key owns the whole display** (decided 2026-12-22, after the
+  view's-shape review). Per key, the reader's memory filled what the link left out, and the
+  writer only spells non-defaults, so no link could say "archive off": `?group=repo` from a
+  colleague opened with the reader's own archive and sort, which is different cards under a
+  link that was meant as an answer. Now what a display link leaves out is the default. A link
+  naming no display key (`?view=ready`, `?q=tag:ui`, a bookmark) is a place and gets the
+  memory — the one gap left on purpose: a pure filter link shows the reader's archive state.
+  The sender loses nothing, since the address bar already carries every non-default setting.
+  Ownership is judged by what the link *changes*, with the dot's keys: `?sort=bogus` or
+  `?group=status` change nothing and get the memory (or the reload of their rewritten address
+  would draw a different board), and `?layout=list` is how to read a board, not which. A knob
+  turned on a display link adopts the link's whole display as the view's memory — the
+  reader's own archive under it is replaced, not merged, because what is stored is what is on
+  screen. And the pressed sidebar row counts with the board in front of you (`viewCounts`); every
+  other row, repos and agents included, counts where a click would take you — the memory.
+
 - **What it settles.** "Display preferences persist (they're settings, not a transient
   filter)" stands — *narrowed*, not dropped. A setting still persists; what it persists to
   is the view. Nothing here is transient and nothing is nulled on navigation.

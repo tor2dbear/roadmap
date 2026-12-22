@@ -88,3 +88,10 @@ browser and never per view. All of this is written down in CLAUDE.md ("The URL w
 the view's memory, then the defaults") and in `docs/ui-decisions.md`, which now also
 covers several tabs.
 
+## Sedan dess
+
+**2026-12-22.** The decision above is taken: a link that names any display key owns the whole
+display, and what it leaves out is the default rather than the reader's memory. A link naming
+none (`?view=ready`, `?q=…`) still opens the view as the reader left it. `readUrl` holds it,
+`tests/memory.test.mjs` checks it, and CLAUDE.md and `docs/ui-decisions.md` say so.
+
