@@ -17,8 +17,10 @@
 // file check below catches. Node builtins only, like everything the product-side scripts use.
 import { execFileSync } from "node:child_process";
 import { cp, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 // What a fork cannot run without. Not the whole COPY list — a doc dropped from the export is
 // a smaller failure — but every file something else loads or a reader is sent to first.
@@ -51,6 +53,10 @@ async function jsFiles(dir, prefix = "") {
 }
 
 export async function checkExport(dir) {
+  // The real path: every script started below decides whether it is the entry point by
+  // comparing its own (real) location with argv, and a path through a symlink made the bundle
+  // guard return at once and count as a pass.
+  dir = realpathSync(dir);
   const problems = [];
   const at = (rel) => path.join(dir, rel);
 
@@ -78,7 +84,8 @@ export async function checkExport(dir) {
   const tmp = await mkdtemp(path.join(tmpdir(), "check-export-"));
   try {
     const copy = path.join(tmp, "product");
-    await cp(dir, copy, { recursive: true });
+    // Not the clone's .git: the check runs on the tree the mirror is about to commit.
+    await cp(dir, copy, { recursive: true, filter: (src) => path.basename(src) !== ".git" });
     const repo = path.join(tmp, "repos", "example-repo");
     await mkdir(path.join(repo, "roadmap"), { recursive: true });
     await cp(at("roadmap/example.md"), path.join(repo, "roadmap", "example.md"));
@@ -110,7 +117,13 @@ export async function checkExport(dir) {
   return problems;
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${path.resolve(process.argv[1])}`).href) {
+// Real paths on both sides, as check-mirror.mjs does: comparing a URL built from argv with
+// import.meta.url (which Node resolves) failed through a symlink or a `#` in the path, and the
+// check then exited 0 having run nothing — a silent pass in front of a push.
+const isMain = (() => {
+  try { return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]); } catch { return false; }
+})();
+if (isMain) {
   const dir = process.argv[2];
   if (!dir) { console.error("usage: node scripts/check-export.mjs <generated product dir>"); process.exit(2); }
   const problems = await checkExport(path.resolve(dir));

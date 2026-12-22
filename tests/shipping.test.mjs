@@ -275,13 +275,32 @@ export async function run() {
       eq(await checkExport(out), [], "en färsk export går att köra");
       await unlink(out + "/format.js");
       ok((await checkExport(out)).includes("missing format.js"), "och en export utan format.js stoppas");
+      // Through a symlink: every script decides whether it is the entry point by its real
+      // path, and the guard used to return early there and count as a pass.
+      const { symlink, writeFile } = await import("node:fs/promises");
+      execFileSync(process.execPath, [ROOT + "scripts/export-product.mjs", out], { stdio: "ignore" });
+      await writeFile(out + "/leak.txt", "x");
+      await symlink(out, out + "-link");
+      ok((await checkExport(out + "-link")).some((p) => /bundle guard/.test(p)), "en lösfil fångas också genom en symlänk");
+      await rm(out + "-link", { force: true });
+      // And the script itself, started through a symlinked checkout: it used to compare a URL
+      // built from argv with import.meta.url, miss, and exit 0 having checked nothing.
+      await symlink(ROOT, out + "-repo");
+      let code = 0;
+      try { execFileSync(process.execPath, [out + "-repo/scripts/check-export.mjs"], { stdio: "ignore" }); }
+      catch (e) { code = e.status; }
+      eq(code, 2, "check-export genom en symlänk kör (och kräver en katalog) i stället för att tyst lyckas");
+      await rm(out + "-repo", { force: true });
     } finally {
       await rm(out, { recursive: true, force: true });
     }
     const sync = await readFile(ROOT + ".github/workflows/sync-product.yml", "utf8");
     const pushes = [...sync.matchAll(/^\s+git push\s*$/gm)].map((m) => m.index);
     eq(pushes.length, 2, "två pushar: produkten och sajten");
-    const productCheck = sync.indexOf('node scripts/check-export.mjs "$RUNNER_TEMP/etapp-new"');
+    // On the tree the rsync built and is about to commit — etapp keeps its own config — not
+    // on the export alone.
+    const productCheck = sync.indexOf('node "$GITHUB_WORKSPACE/scripts/check-export.mjs" "$RUNNER_TEMP/etapp"');
+    ok(productCheck > sync.indexOf("rsync -a --delete"), "kontrollen körs på trädet som pushas, efter rsync");
     ok(productCheck >= 0 && productCheck < pushes[0], "produkten kontrolleras före sin push");
     const siteGuard = sync.lastIndexOf("node scripts/check-bundle.mjs");
     const siteTests = sync.indexOf('node --test "tests/**/*.test.mjs"');
