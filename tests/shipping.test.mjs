@@ -339,20 +339,28 @@ case "$*" in *acme/private*) case "$*" in *AUTHORIZATION*) ;; *) exit 128;; esac
 mkdir -p "\${@: -1}"
 `);
       await chmod(tmp + "/bin/git", 0o755);
+      // And curl, for the token check: 401 for the expired token, 200 for anything else.
+      await writeFile(tmp + "/bin/curl", `#!/usr/bin/env bash
+case "$*" in *"\${EXPIRED_RAW:-__unset__}"*) printf 401;; *) printf 200;; esac
+`);
+      await chmod(tmp + "/bin/curl", 0o755);
       await writeFile(tmp + "/out/sources.json", JSON.stringify({ sources: [
         { repo: "acme/private", adapter: "pucks" }, { repo: "acme/public", adapter: "pucks" },
       ] }));
-      const runStep = async (token, expired = "") => {
-        const log = tmp + `/git-${token || "none"}.log`;
+      const runStep = async (token, expired = "", expiredRaw = "") => {
+        const log = tmp + `/git-${token.trim() || "none"}.log`;
+        const output = tmp + `/out-${token.trim() || "none"}.txt`;
         await writeFile(log, "");
+        await writeFile(output, "");
         let out, died = false;
         try {
           out = execFileSync("bash", ["-c", script], {
             cwd: tmp + "/out", encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-            env: { PATH: tmp + "/bin:" + process.env.PATH, RUNNER_TEMP: tmp + "/rt-" + (token || "none"), GIT_LOG: log, SOURCES_TOKEN: token, EXPIRED_HEADER: expired },
+            env: { PATH: tmp + "/bin:" + process.env.PATH, RUNNER_TEMP: tmp + "/rt-" + (token || "none"), GIT_LOG: log, SOURCES_TOKEN: token, EXPIRED_HEADER: expired, EXPIRED_RAW: expiredRaw, GITHUB_OUTPUT: output },
           });
         } catch (e) { out = String(e.stdout || ""); died = true; }
-        return { out, died, calls: (await rf(log, "utf8")).split("\n\n").filter(Boolean).map((c) => c.split("\n")) };
+        return { out, died, tokenOk: (await rf(output, "utf8")).match(/token_ok=(\w+)/)?.[1],
+          calls: (await rf(log, "utf8")).split("\n\n").filter(Boolean).map((c) => c.split("\n")) };
       };
 
       const withToken = await runStep("s3cret-token");
@@ -380,7 +388,12 @@ mkdir -p "\${@: -1}"
       // An expired token: GitHub refuses it even for a public repo. The public source must still
       // be cloned (anonymously), and the error must name an expired token as a cause.
       const bad = Buffer.from("x-access-token:old-token").toString("base64");
-      const expired = await runStep("old-token", bad);
+      const expired = await runStep("old-token", bad, "old-token");
+      // The harvest reads issues with the same token; a refused one must not be handed on,
+      // or every linked issue's state is erased from the board.
+      eq(expired.tokenOk, "false", "en utgången token lämnas inte vidare till skörden (token_ok=false)");
+      ok(/::warning::SOURCES_TOKEN was refused/.test(expired.out), "och det sägs i en varning");
+      eq(withToken.tokenOk, "true", "en fungerande token lämnas vidare (token_ok=true)");
       ok(expired.calls.some((c) => c.some((a) => a.includes("acme/public")) && !c.some((a) => /AUTHORIZATION/.test(a))),
         "en utgången token: den publika källan klonas ändå, utan header");
       ok(!/Could not clone acme\/public/.test(expired.out), "och räknas inte som trasig");
@@ -420,7 +433,7 @@ mkdir -p "\${@: -1}"
       // private source fails with the secret set.
       const oldEnv = gen.replace("SOURCES_TOKEN: ${{ secrets.SOURCES_TOKEN }}", "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}");
       ok(oldEnv !== gen && /differs/.test(drift(gen, oldEnv) || ""), "ett steg med gammal env är glidning");
-      const noIssueToken = gen.replace(/\n\s+GITHUB_TOKEN: \$\{\{ secrets\.SOURCES_TOKEN \|\| secrets\.GITHUB_TOKEN \}\}/, "");
+      const noIssueToken = gen.replace(/\n\s+GITHUB_TOKEN: \$\{\{ steps\.clone\.outputs\.token_ok[^\n]*/, "");
       ok(noIssueToken !== gen && /"Harvest" step differs/.test(drift(gen, noIssueToken) || ""), "och en skörd utan token för ärenden också");
       eq(drift(gen, gen.replace(/\n/g, "\r\n")), null, "CRLF är ingen glidning");
     } finally {
