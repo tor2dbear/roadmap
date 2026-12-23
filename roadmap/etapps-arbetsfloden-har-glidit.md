@@ -70,6 +70,22 @@ should get.
   It names the first step that differs. A step-scoped comparison could never have seen the old
   `check.yml`.
 
+**Found in review, and fixed in the same change:**
+
+- **The quiet-source check had nothing to compare against.** With the committed data gone, a
+  source that returned no pucks would have vanished from a fork's board without a flag.
+  `pages.yml` now reads the published board (`configure-pages`' `base_url` +
+  `/data/roadmap.json`) as `ROADMAP_PREVIOUS_URL`. That step is tolerated while Pages is still
+  off.
+- **The README's Cloudflare route now says to run `npm run harvest` first**, and that nothing
+  refreshes the board on a schedule there.
+- **The gate parses tracked files only** (`git ls-files`). It no longer reads `.git`,
+  `node_modules` or the sources a local harvest cloned.
+- **The drift check counts indentation**, since in YAML it decides what a line belongs to.
+
+**Not done:** a `.gitignore` for the harvest output. The bundle guard requires every gitignored
+path to be excluded from the bundle, and `data/` is the bundle.
+
 **For etapp's own board to go live,** Pages has to be switched on once, under Settings → Pages →
 Source: "GitHub Actions". Until then `pages.yml` builds and its deploy job fails.
 

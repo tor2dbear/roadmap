@@ -324,7 +324,9 @@ export async function run() {
       const lines = yml.split("\n");
       const at = lines.findIndex((l) => /name: Clone source repos/.test(l));
       const from = lines.findIndex((l, i) => i > at && /^\s+run: \|\s*$/.test(l)) + 1;
-      const to = lines.findIndex((l, i) => i > from && /^\s{6}- /.test(l));
+      // A block scalar ends, as YAML ends it, at the first non-blank line indented less than
+      // its body — a comment above the next step included.
+      const to = lines.findIndex((l, i) => i > from && l.trim() && !/^\s{10}/.test(l));
       const script = lines.slice(from, to).map((l) => l.slice(10)).join("\n");
       ok(at >= 0 && from > at && to > from, "klonsteget hittas i pages.yml");
 
@@ -447,6 +449,19 @@ case "$*" in *"\${EXPIRED_RAW:-__unset__}"*) printf 401;; *) printf 200;; esac
       const scripts = [...check.matchAll(/node (scripts\/[\w.-]+\.m?js)/g)].map((m) => m[1]);
       const { existsSync } = await import("node:fs");
       eq(scripts.filter((f) => !existsSync(tmp + "/" + f)), [], `check.yml kör bara skript som exporteras: ${JSON.stringify(scripts)}`);
+      // The gate parses only what git tracks: not .git, not node_modules, not sources a local
+      // harvest cloned.
+      ok(/git ls-files -z -- '\*\.js' '\*\.mjs'/.test(check) && !/find \./.test(check), "grinden syntaxkontrollerar bara spårade filer");
+      // Indentation is meaning in YAML: a line moved out of a step's env is drift.
+      const moved = gen.replace("          ROADMAP_LOCAL_ROOT:", "        ROADMAP_LOCAL_ROOT:");
+      ok(moved !== gen && drift(gen, moved), "ändrad indrag är glidning");
+      eq(drift(gen, gen.replace(/\n/g, "  \n")), null, "blanksteg i radslut är ingen glidning");
+      // Without the committed snapshot, the quiet-source check needs the live board to compare
+      // against; the product reads it from where Pages publishes it.
+      ok(/ROADMAP_PREVIOUS_URL: \$\{\{ steps\.pages\.outputs\.base_url/.test(gen) && /uses: actions\/configure-pages@v5\n\s+continue-on-error: true/.test(gen),
+        "skörden jämför mot den publicerade tavlan, och tål att Pages ännu är avslaget");
+      const readme = await rf(tmp + "/README.md", "utf8");
+      ok(/npm run harvest\` first/.test(readme), "README:ns Cloudflare-väg skördar före deploy");
       ok(/"name": "my-etapp"/.test(await rf(tmp + "/wrangler.jsonc", "utf8")),
         "produktens Worker heter inte etapp, som sajtens gör, så en deploy från en klon skriver inte över den");
     } finally {

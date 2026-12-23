@@ -3,11 +3,10 @@
 //
 // The mirror never carries `.github/workflows` into the product: SYNC_TOKEN has no `workflow`
 // scope, on purpose, since a token that can rewrite CI can run anything with the repo's
-// secrets. So etapp keeps its own `sync.yml`, and a fix to the clone step here reached only new
-// exports while etapp kept the old one (`privata-kallrepon-klonas-inte-i-produktens-deploy`).
-// This compares each workflow with the generated one — everything but the comments — and
-// warns, naming the first step that differs. It never fails
-// the run and never writes: the fix is a pull request to etapp, by someone who can.
+// secrets. So the generator writes the product's workflows and etapp holds copies of them, put
+// there by pull request; a fix here reaches etapp only that way. This compares each workflow
+// with the generated one — everything but the comments — and warns, naming the first step that
+// differs. It never fails the run and never writes.
 //
 //   node scripts/check-workflow-drift.mjs <generated workflow> <product's workflow>
 //
@@ -31,10 +30,11 @@ export function step(yml, name) {
 }
 export const cloneStep = (yml) => step(yml, "Clone source repos");
 
-// A whole workflow as its content, the same way: comments and blank lines are not drift,
-// everything else is.
+// A whole workflow as its content: comment and blank lines and trailing spaces are not drift;
+// everything else is, indentation included, since in YAML it decides what a line belongs to.
 export const content = (yml) =>
-  yml.replace(/\r\n/g, "\n").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).join("\n");
+  yml.replace(/\r\n/g, "\n").split("\n").map((l) => l.replace(/\s+$/, ""))
+    .filter((l) => l.trim() && !l.trim().startsWith("#")).join("\n");
 
 export function drift(generated, product) {
   if (!generated.trim()) return "the generated workflow is empty";

@@ -112,8 +112,8 @@ jobs:
       - name: Every script parses
         run: |
           set -euo pipefail
-          find . -path ./node_modules -prune -o \\( -name '*.js' -o -name '*.mjs' \\) -type f -print0 \\
-            | xargs -0 -n1 node --check
+          # Tracked files only: not node_modules, .git, or sources cloned for a local harvest.
+          git ls-files -z -- '*.js' '*.mjs' | xargs -0 -n1 node --check
       - name: Nothing unintended would be published
         run: node scripts/check-bundle.mjs
       - name: The roadmap CLI reads this repo's pucks
@@ -223,9 +223,17 @@ jobs:
             done
             exit 1
           fi
+      # Where the board is published, so the harvest can compare against what is live: a
+      # source that had pucks there and returns none (a moved roadmap/, a renamed branch) is
+      # flagged instead of quietly vanishing. Tolerated while Pages is still off.
+      - name: Find the published board
+        id: pages
+        uses: actions/configure-pages@v5
+        continue-on-error: true
       - name: Harvest
         env:
           ROADMAP_LOCAL_ROOT: \${{ runner.temp }}/sources
+          ROADMAP_PREVIOUS_URL: \${{ steps.pages.outputs.base_url && format('{0}/data/roadmap.json', steps.pages.outputs.base_url) || '' }}
           # Linked-issue states: a private source's issues need SOURCES_TOKEN, used only
           # when the clone step found it good; either token lifts the rate limit.
           GITHUB_TOKEN: \${{ steps.clone.outputs.token_ok == 'true' && secrets.SOURCES_TOKEN || secrets.GITHUB_TOKEN }}
@@ -339,7 +347,9 @@ token with \`repo\` scope. The built-in
 \`GITHUB_TOKEN\` reads only this repo, so without it the run stops and names the source it
 could not clone. The board is public: a private source's pucks are published on it.
 
-**Prefer Cloudflare Workers?** Deploy with \`npm run deploy\` (\`wrangler.jsonc\`) —
+**Prefer Cloudflare Workers?** Run \`npm run harvest\` first (the board's data is built, not
+committed), then deploy with \`npm run deploy\` (\`wrangler.jsonc\`). Nothing refreshes it on a
+schedule there: that is what the Pages workflow does. The npm script —
 the npm script runs the bundle guard first, a bare \`wrangler deploy\` does not
 and disable the Pages workflow — the board is the same static bundle either way.
 
