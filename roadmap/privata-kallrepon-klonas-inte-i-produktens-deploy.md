@@ -1,8 +1,8 @@
 ---
 title: Privata källrepon klonas inte i produktens deploy
-status: now
+status: done
 tags: [product, ops]
-updated: 2026-12-22
+updated: 2026-12-23
 created: 2026-09-01
 ---
 
@@ -104,4 +104,20 @@ older `sync.yml`, a Workers Builds deploy with the same bare clone. Its README m
 describes a `pages.yml` that the repo does not have. A fork of etapp therefore keeps the bug
 until etapp's workflows are changed there by hand, or the mirror is given a way to carry them.
 That is a decision, not a fix, which is why this puck stays open.
+
+## Outcome
+
+**2026-12-23.** Torbjörn chose a pull request to etapp over giving `SYNC_TOKEN` the `workflow`
+scope. A token that can rewrite CI can run anything with the repo's secrets, and the drift
+this solves happens rarely.
+
+- **tor2dbear/etapp's own `sync.yml`** got the same clone step, by a pull request there. The
+  step's commands match the generated `pages.yml` exactly.
+- **`scripts/check-workflow-drift.mjs`** compares the two steps' commands, ignoring comments,
+  in every mirror run. It warns when they differ, and never stops or writes.
+- **The product README** says how to mint `SOURCES_TOKEN`, and that the board is public. It is
+  true now that etapp has the step.
+
+**Found on the way, and left for its own puck:** etapp has no `pages.yml`, yet its README
+describes one and `sync now` dispatches one by default (`etapp-saknar-pages-yml`).
 

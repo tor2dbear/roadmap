@@ -378,4 +378,36 @@ mkdir -p "\${@: -1}"
       await rm(tmp, { recursive: true, force: true });
     }
   }
+
+  group("speglingen varnar när etapps arbetsflöde glider isär");
+  {
+    // The mirror cannot carry workflows, so a fix to the generated clone step reached only new
+    // exports while etapp kept the old one. check-workflow-drift compares the two steps' commands.
+    const { cloneStep, drift } = await import("../scripts/check-workflow-drift.mjs");
+    const { execFileSync } = await import("node:child_process");
+    const { mkdtemp, rm, readFile: rf } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const tmp = await mkdtemp(tmpdir() + "/drift-");
+    try {
+      execFileSync(process.execPath, [ROOT + "scripts/export-product.mjs", tmp], { stdio: "ignore" });
+      const gen = await rf(tmp + "/.github/workflows/pages.yml", "utf8");
+      ok(/SOURCES_TOKEN/.test(cloneStep(gen) || ""), "klonsteget läses ut ur den genererade pages.yml");
+      eq(drift(gen, gen), null, "samma steg är ingen glidning");
+      const reworded = gen.replace("# The token goes in a header", "# Reworded: the token goes in a header");
+      eq(drift(gen, reworded), null, "en omformulerad kommentar är ingen glidning");
+      // The step etapp ran before this change: a bare clone with GH_TOKEN.
+      const old = gen.replace(/run: \|\n[\s\S]*?(?=\n\s{6}- name: Harvest)/, `run: |
+          set -euo pipefail
+          git clone --filter=blob:none "https://github.com/$repo" "$RUNNER_TEMP/sources/$repo"
+`);
+      ok(drift(gen, old) && /differs/.test(drift(gen, old)), "den gamla nakna klonen är glidning");
+      ok(/no clone step/.test(drift(gen, "name: x\n")), "ett arbetsflöde utan klonsteg sägs ut");
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+    const sync = await readFile(ROOT + ".github/workflows/sync-product.yml", "utf8");
+    const at = sync.indexOf("node scripts/check-workflow-drift.mjs");
+    ok(at > sync.indexOf("git clone --filter=blob:none") && at < sync.indexOf("rsync -a --delete"),
+      "speglingen jämför efter att etapp klonats, före rsync");
+  }
 }
