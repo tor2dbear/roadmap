@@ -79,6 +79,12 @@ file's syntax, the npm scripts' targets, an offline harvest of the example puck,
 the bundle guard; then `npm install --dry-run`. The site's push waits for the site's own guard
 and suite. A failure stops that push and leaves the repo as it was (`produktspegeln-ar-obevakad`).
 
+**Workflows are the one thing it cannot carry.** `SYNC_TOKEN` has no `workflow` scope, on
+purpose: a token that can rewrite CI can run anything with the repo's secrets. So etapp keeps
+its own `sync.yml`, and `scripts/check-workflow-drift.mjs` warns in the mirror run when its
+clone step no longer matches the one the generator writes. It only warns; the fix is a pull
+request to etapp (`privata-kallrepon-klonas-inte-i-produktens-deploy`).
+
 `.github/workflows/sync-product.yml` drives both code arrows on a push to `main`
 that touches the tool: an rsync to `etapp` (personal config swapped for generic
 examples), then `app.js` / `format.js` / `styles.css` / `index.html` / `fonts/` copied into

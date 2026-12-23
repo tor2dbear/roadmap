@@ -136,6 +136,7 @@ jobs:
       # A private source needs SOURCES_TOKEN: a fine-grained token with Contents: read
       # (and Issues: read) on those repos. The built-in GITHUB_TOKEN reads only this repo.
       - name: Clone source repos (treeless, read-only)
+        id: clone
         env:
           SOURCES_TOKEN: \${{ secrets.SOURCES_TOKEN }}
         run: |
@@ -145,38 +146,54 @@ jobs:
           # .git/config). \`clone -c\` writes it into the clone's own config, so the blobs a
           # treeless clone fetches later are authenticated too.
           auth=()
-          if [ -n "\${SOURCES_TOKEN:-}" ]; then
-            basic=$(printf 'x-access-token:%s' "$SOURCES_TOKEN" | base64 -w0)
+          token=$(printf '%s' "\${SOURCES_TOKEN:-}" | tr -d '[:space:]')
+          # Is the token still good? An expired one is refused even by public repos and
+          # the issues API, so it is checked once and dropped with a warning, and the
+          # harvest below falls back to GITHUB_TOKEN rather than erasing every issue state.
+          if [ -n "$token" ]; then
+            code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" https://api.github.com/rate_limit || true)
+            if [ "$code" != "200" ]; then
+              echo "::warning::SOURCES_TOKEN was refused (HTTP $code): expired or revoked? Cloning and reading issues without it."
+              token=""
+            fi
+          fi
+          echo "token_ok=$([ -n "$token" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          if [ -n "$token" ]; then
+            basic=$(printf 'x-access-token:%s' "$token" | base64 -w0)
             # Both forms: the encoded one is as good as the token to anyone who reads it.
-            echo "::add-mask::$SOURCES_TOKEN"
+            echo "::add-mask::$token"
             echo "::add-mask::$basic"
             auth=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic")
           fi
+          # The configured branch, then the default one. Treeless: full history (each
+          # puck's creation date) with file contents fetched on demand.
+          clone() {
+            git clone "$@" --filter=blob:none --branch "$branch" "https://github.com/$repo" "$RUNNER_TEMP/sources/$repo" \\
+              || git clone "$@" --filter=blob:none "https://github.com/$repo" "$RUNNER_TEMP/sources/$repo"
+          }
           failed=()
           repos=$(node -e "for (const s of require('./sources.json').sources) console.log(s.repo, s.branch || require('./sources.json').defaultBranch || 'main')")
           while read -r repo branch; do
             [ -z "$repo" ] && continue
             echo "Cloning $repo@$branch"
-            git clone "\${auth[@]}" --filter=blob:none --branch "$branch" \\
-              "https://github.com/$repo" "$RUNNER_TEMP/sources/$repo" \\
-              || git clone "\${auth[@]}" --filter=blob:none "https://github.com/$repo" "$RUNNER_TEMP/sources/$repo" \\
-              || failed+=("$repo")
+            # With the token, then without: an expired token is refused even by a public
+            # repo, and must not take the public sources down with it.
+            clone "\${auth[@]}" || { [ \${#auth[@]} -gt 0 ] && clone; } || failed+=("$repo")
           done <<< "$repos"
-          # Every source is tried, then a failure stops the run: the board stays on its last
-          # good deploy rather than publishing one with a project missing, since nothing
-          # here compares against what was live. The message says what to fix.
+          # Every source is tried, then a failure stops the run: the board keeps what it
+          # last published rather than one with a project missing.
           if [ \${#failed[@]} -gt 0 ]; then
             for repo in "\${failed[@]}"; do
-              echo "::error::Could not clone $repo — a private source needs a SOURCES_TOKEN secret with Contents: read on it; otherwise it was renamed or deleted."
+              echo "::error::Could not clone $repo. A private source needs a SOURCES_TOKEN secret with Contents: read on it, and a token that has not expired; otherwise it was renamed or deleted."
             done
             exit 1
           fi
       - name: Harvest
         env:
           ROADMAP_LOCAL_ROOT: \${{ runner.temp }}/sources
-          # Linked-issue states: a private source's issues need SOURCES_TOKEN, and either
-          # token lifts the unauthenticated rate limit.
-          GITHUB_TOKEN: \${{ secrets.SOURCES_TOKEN || secrets.GITHUB_TOKEN }}
+          # Linked-issue states: a private source's issues need SOURCES_TOKEN, used only
+          # when the clone step found it good; either token lifts the rate limit.
+          GITHUB_TOKEN: \${{ steps.clone.outputs.token_ok == 'true' && secrets.SOURCES_TOKEN || secrets.GITHUB_TOKEN }}
         run: node scripts/harvest.mjs
       - name: Assemble site (only the board ships)
         run: |
@@ -279,6 +296,13 @@ each repo (roadmap/*.md)  ──harvest──▶  data/roadmap.json · ROADMAP.m
 That's it. The included workflow harvests your repos hourly (and on every push) and
 publishes to GitHub Pages — no other account, no secrets, nothing to run. A
 **custom domain** (optional, free) goes under Settings → Pages.
+
+**Private source repos** need one secret, \`SOURCES_TOKEN\`: a fine-grained token with
+*Contents: read* (and *Issues: read*, for linked issues) on them. A fine-grained token
+covers one owner; private sources under two (you and an organization) need a classic
+token with \`repo\` scope. The built-in
+\`GITHUB_TOKEN\` reads only this repo, so without it the run stops and names the source it
+could not clone. The board is public: a private source's pucks are published on it.
 
 **Prefer Cloudflare Workers?** Deploy with \`npm run deploy\` (\`wrangler.jsonc\`) —
 the npm script runs the bundle guard first, a bare \`wrangler deploy\` does not

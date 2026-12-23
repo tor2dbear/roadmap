@@ -328,29 +328,39 @@ export async function run() {
       const script = lines.slice(from, to).map((l) => l.slice(10)).join("\n");
       ok(at >= 0 && from > at && to > from, "klonsteget hittas i pages.yml");
 
-      // The stub: logs its argv (one per line, a blank line between calls) and refuses
-      // acme/private unless it was handed an Authorization header.
+      // The stub: logs its argv (one per line, a blank line between calls), refuses
+      // acme/private unless it was handed an Authorization header, and refuses any call that
+      // carries EXPIRED_HEADER, as GitHub answers 401 to a bad token even on a public repo.
       await mkdir(tmp + "/bin");
       await writeFile(tmp + "/bin/git", `#!/usr/bin/env bash
 printf '%s\\n' "$@" >> "$GIT_LOG"; echo >> "$GIT_LOG"
+case "$*" in *"\${EXPIRED_HEADER:-__unset__}"*) exit 128;; esac
 case "$*" in *acme/private*) case "$*" in *AUTHORIZATION*) ;; *) exit 128;; esac;; esac
 mkdir -p "\${@: -1}"
 `);
       await chmod(tmp + "/bin/git", 0o755);
+      // And curl, for the token check: 401 for the expired token, 200 for anything else.
+      await writeFile(tmp + "/bin/curl", `#!/usr/bin/env bash
+case "$*" in *"\${EXPIRED_RAW:-__unset__}"*) printf 401;; *) printf 200;; esac
+`);
+      await chmod(tmp + "/bin/curl", 0o755);
       await writeFile(tmp + "/out/sources.json", JSON.stringify({ sources: [
         { repo: "acme/private", adapter: "pucks" }, { repo: "acme/public", adapter: "pucks" },
       ] }));
-      const runStep = async (token) => {
-        const log = tmp + `/git-${token ? "tok" : "none"}.log`;
+      const runStep = async (token, expired = "", expiredRaw = "") => {
+        const log = tmp + `/git-${token.trim() || "none"}.log`;
+        const output = tmp + `/out-${token.trim() || "none"}.txt`;
         await writeFile(log, "");
+        await writeFile(output, "");
         let out, died = false;
         try {
           out = execFileSync("bash", ["-c", script], {
             cwd: tmp + "/out", encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-            env: { PATH: tmp + "/bin:" + process.env.PATH, RUNNER_TEMP: tmp + "/rt-" + (token ? "tok" : "none"), GIT_LOG: log, SOURCES_TOKEN: token },
+            env: { PATH: tmp + "/bin:" + process.env.PATH, RUNNER_TEMP: tmp + "/rt-" + (token || "none"), GIT_LOG: log, SOURCES_TOKEN: token, EXPIRED_HEADER: expired, EXPIRED_RAW: expiredRaw, GITHUB_OUTPUT: output },
           });
         } catch (e) { out = String(e.stdout || ""); died = true; }
-        return { out, died, calls: (await rf(log, "utf8")).split("\n\n").filter(Boolean).map((c) => c.split("\n")) };
+        return { out, died, tokenOk: (await rf(output, "utf8")).match(/token_ok=(\w+)/)?.[1],
+          calls: (await rf(log, "utf8")).split("\n\n").filter(Boolean).map((c) => c.split("\n")) };
       };
 
       const withToken = await runStep("s3cret-token");
@@ -371,11 +381,67 @@ mkdir -p "\${@: -1}"
       const without = await runStep("");
       ok(without.died, "utan token stoppas körningen, så tavlan står kvar på senaste goda deploy");
       ok(without.calls.every((c) => !c.some((a) => /AUTHORIZATION/.test(a))), "utan token skickas ingen header");
-      ok(/::error::Could not clone acme\/private — a private source needs a SOURCES_TOKEN/.test(without.out),
+      ok(/::error::Could not clone acme\/private\. A private source needs a SOURCES_TOKEN secret/.test(without.out),
         "och felet säger vad som saknas");
       ok(without.calls.some((c) => c.some((a) => a.includes("acme/public"))), "efter att alla källor har provats");
+
+      // An expired token: GitHub refuses it even for a public repo. The public source must still
+      // be cloned (anonymously), and the error must name an expired token as a cause.
+      const bad = Buffer.from("x-access-token:old-token").toString("base64");
+      const expired = await runStep("old-token", bad, "old-token");
+      // The harvest reads issues with the same token; a refused one must not be handed on,
+      // or every linked issue's state is erased from the board.
+      eq(expired.tokenOk, "false", "en utgången token lämnas inte vidare till skörden (token_ok=false)");
+      ok(/::warning::SOURCES_TOKEN was refused/.test(expired.out), "och det sägs i en varning");
+      eq(withToken.tokenOk, "true", "en fungerande token lämnas vidare (token_ok=true)");
+      ok(expired.calls.some((c) => c.some((a) => a.includes("acme/public")) && !c.some((a) => /AUTHORIZATION/.test(a))),
+        "en utgången token: den publika källan klonas ändå, utan header");
+      ok(!/Could not clone acme\/public/.test(expired.out), "och räknas inte som trasig");
+      ok(/Could not clone acme\/private\..*has not expired/.test(expired.out), "felet nämner att token kan ha gått ut");
+      // A trailing newline, as a pasted secret can carry, is not part of the token.
+      const pasted = await runStep("s3cret-token\n");
+      ok(pasted.calls.some((c) => c.includes(header)), "en token med radbrytning på slutet ger samma header");
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
+  }
+
+  group("speglingen varnar när etapps arbetsflöde glider isär");
+  {
+    // The mirror cannot carry workflows, so a fix to the generated clone step reached only new
+    // exports while etapp kept the old one. check-workflow-drift compares the two steps' commands.
+    const { cloneStep, drift } = await import("../scripts/check-workflow-drift.mjs");
+    const { execFileSync } = await import("node:child_process");
+    const { mkdtemp, rm, readFile: rf } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const tmp = await mkdtemp(tmpdir() + "/drift-");
+    try {
+      execFileSync(process.execPath, [ROOT + "scripts/export-product.mjs", tmp], { stdio: "ignore" });
+      const gen = await rf(tmp + "/.github/workflows/pages.yml", "utf8");
+      ok(/SOURCES_TOKEN/.test(cloneStep(gen) || ""), "klonsteget läses ut ur den genererade pages.yml");
+      eq(drift(gen, gen), null, "samma steg är ingen glidning");
+      const reworded = gen.replace("# The token goes in a header", "# Reworded: the token goes in a header");
+      eq(drift(gen, reworded), null, "en omformulerad kommentar är ingen glidning");
+      // The step etapp ran before this change: a bare clone with GH_TOKEN.
+      const old = gen.replace(/run: \|\n[\s\S]*?(?=\n\s{6}- name: Harvest)/, `run: |
+          set -euo pipefail
+          git clone --filter=blob:none "https://github.com/$repo" "$RUNNER_TEMP/sources/$repo"
+`);
+      ok(drift(gen, old) && /differs/.test(drift(gen, old)), "den gamla nakna klonen är glidning");
+      ok(/no "Clone source repos" step/.test(drift(gen, "name: x\n")), "ett arbetsflöde utan klonsteg sägs ut");
+      // The commands can match while the step's env is still the old GH_TOKEN, and then a
+      // private source fails with the secret set.
+      const oldEnv = gen.replace("SOURCES_TOKEN: ${{ secrets.SOURCES_TOKEN }}", "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}");
+      ok(oldEnv !== gen && /differs/.test(drift(gen, oldEnv) || ""), "ett steg med gammal env är glidning");
+      const noIssueToken = gen.replace(/\n\s+GITHUB_TOKEN: \$\{\{ steps\.clone\.outputs\.token_ok[^\n]*/, "");
+      ok(noIssueToken !== gen && /"Harvest" step differs/.test(drift(gen, noIssueToken) || ""), "och en skörd utan token för ärenden också");
+      eq(drift(gen, gen.replace(/\n/g, "\r\n")), null, "CRLF är ingen glidning");
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+    const sync = await readFile(ROOT + ".github/workflows/sync-product.yml", "utf8");
+    const at = sync.indexOf("node scripts/check-workflow-drift.mjs");
+    ok(at > sync.indexOf("git clone --filter=blob:none") && at < sync.indexOf("rsync -a --delete"),
+      "speglingen jämför efter att etapp klonats, före rsync");
   }
 }
