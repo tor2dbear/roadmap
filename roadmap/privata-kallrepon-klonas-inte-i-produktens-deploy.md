@@ -118,6 +118,10 @@ this solves happens rarely.
 - **The product README** says how to mint `SOURCES_TOKEN`, and that the board is public. It is
   true now that etapp has the step.
 
-**Found on the way, and left for its own puck:** etapp has no `pages.yml`, yet its README
-describes one and `sync now` dispatches one by default (`etapp-saknar-pages-yml`).
+**Found on the way, and left for its own puck** (`etapps-arbetsfloden-har-glidit`):
+
+- etapp has no `pages.yml`, yet its README describes one and `sync now` dispatches one by
+  default.
+- etapp's `check.yml` still runs scripts that the mirror deleted in September, so its gate has
+  been red on every push since.
 

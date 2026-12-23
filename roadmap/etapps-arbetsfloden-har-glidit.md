@@ -1,5 +1,5 @@
 ---
-title: etapp saknar pages.yml som README och sync now räknar med
+title: etapps arbetsflöden har glidit från produkten
 status: inbox
 tags: [product, ops]
 updated: 2026-12-23
@@ -8,8 +8,10 @@ created: 2026-12-23
 
 ## Goal
 
-Decide how tor2dbear/etapp deploys, then make its README, its workflows and the `sync now`
-button agree with that.
+Bring tor2dbear/etapp's workflows back in line with the product. The mirror never carries
+`.github/workflows`, so they have drifted in two ways. First, decide how etapp deploys, then
+make its README, its workflows and the `sync now` button agree with that. Second, give etapp a
+gate that runs.
 
 ## Research
 
@@ -33,3 +35,16 @@ A fork of etapp gets `sync.yml` and a README telling it to enable Pages.
   a fresh export.
 - **Give etapp `pages.yml`** by a PR there, and retire its `sync.yml` plus the Workers Builds
   connection. Pages has to be enabled in etapp's settings. The README becomes true as written.
+
+## And its gate has been red since September
+
+`check.yml` runs five scripts: `check-syntax.mjs`, `check-query.mjs`, `check-markdown.py`,
+`check-dependencies.py` and `check-checks.mjs`. The September review added them to etapp
+directly, and the next mirror run deleted them (they came back here as #66–#73). The mirror did
+not touch `check.yml`, so it still points at them, and every push to etapp's `main` fails its
+`check` job. Seen on tor2dbear/etapp#10, where it is red for that reason alone.
+
+What a fork should get instead is a decision of its own. One option is the checks the export
+already runs (`check-export.mjs` covers syntax, JSON, harvest, CLI and bundle guard), run as
+etapp's gate. Another is no gate workflow at all, if the product's gate lives only here.
+
