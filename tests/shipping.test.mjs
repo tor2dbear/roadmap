@@ -324,7 +324,9 @@ export async function run() {
       const lines = yml.split("\n");
       const at = lines.findIndex((l) => /name: Clone source repos/.test(l));
       const from = lines.findIndex((l, i) => i > at && /^\s+run: \|\s*$/.test(l)) + 1;
-      const to = lines.findIndex((l, i) => i > from && /^\s{6}- /.test(l));
+      // A block scalar ends, as YAML ends it, at the first non-blank line indented less than
+      // its body — a comment above the next step included.
+      const to = lines.findIndex((l, i) => i > from && l.trim() && !/^\s{10}/.test(l));
       const script = lines.slice(from, to).map((l) => l.slice(10)).join("\n");
       ok(at >= 0 && from > at && to > from, "klonsteget hittas i pages.yml");
 
@@ -428,7 +430,8 @@ case "$*" in *"\${EXPIRED_RAW:-__unset__}"*) printf 401;; *) printf 200;; esac
           git clone --filter=blob:none "https://github.com/$repo" "$RUNNER_TEMP/sources/$repo"
 `);
       ok(drift(gen, old) && /differs/.test(drift(gen, old)), "den gamla nakna klonen är glidning");
-      ok(/no "Clone source repos" step/.test(drift(gen, "name: x\n")), "ett arbetsflöde utan klonsteg sägs ut");
+      ok(/differs/.test(drift(gen, "name: x\n") || ""), "ett helt annat arbetsflöde är glidning");
+      ok(/no such workflow/.test(drift(gen, "") || ""), "och ett som saknas sägs ut");
       // The commands can match while the step's env is still the old GH_TOKEN, and then a
       // private source fails with the secret set.
       const oldEnv = gen.replace("SOURCES_TOKEN: ${{ secrets.SOURCES_TOKEN }}", "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}");
@@ -436,10 +439,36 @@ case "$*" in *"\${EXPIRED_RAW:-__unset__}"*) printf 401;; *) printf 200;; esac
       const noIssueToken = gen.replace(/\n\s+GITHUB_TOKEN: \$\{\{ steps\.clone\.outputs\.token_ok[^\n]*/, "");
       ok(noIssueToken !== gen && /"Harvest" step differs/.test(drift(gen, noIssueToken) || ""), "och en skörd utan token för ärenden också");
       eq(drift(gen, gen.replace(/\n/g, "\r\n")), null, "CRLF är ingen glidning");
+      // Not only the clone: any step. etapp's check.yml ran scripts the mirror had deleted,
+      // and a step-scoped comparison would never have seen it.
+      const otherStep = gen.replace("run: node scripts/harvest.mjs", "run: node scripts/harvest-old.mjs");
+      ok(otherStep !== gen && /"Harvest" step differs/.test(drift(gen, otherStep) || ""), "en ändring i vilket steg som helst är glidning");
+      // The product gets a gate of its own, written here like pages.yml, and both are compared.
+      const check = await rf(tmp + "/.github/workflows/check.yml", "utf8");
+      ok(/node scripts\/check-bundle\.mjs/.test(check) && /node --check/.test(check), "produkten får en egen check.yml med syntax och vakt");
+      const scripts = [...check.matchAll(/node (scripts\/[\w.-]+\.m?js)/g)].map((m) => m[1]);
+      const { existsSync } = await import("node:fs");
+      eq(scripts.filter((f) => !existsSync(tmp + "/" + f)), [], `check.yml kör bara skript som exporteras: ${JSON.stringify(scripts)}`);
+      // The gate parses only what git tracks: not .git, not node_modules, not sources a local
+      // harvest cloned.
+      ok(/git ls-files -z -- '\*\.js' '\*\.mjs'/.test(check) && !/find \./.test(check), "grinden syntaxkontrollerar bara spårade filer");
+      // Indentation is meaning in YAML: a line moved out of a step's env is drift.
+      const moved = gen.replace("          ROADMAP_LOCAL_ROOT:", "        ROADMAP_LOCAL_ROOT:");
+      ok(moved !== gen && drift(gen, moved), "ändrad indrag är glidning");
+      eq(drift(gen, gen.replace(/\n/g, "  \n")), null, "blanksteg i radslut är ingen glidning");
+      // Without the committed snapshot, the quiet-source check needs the live board to compare
+      // against; the product reads it from where Pages publishes it.
+      ok(/ROADMAP_PREVIOUS_URL: \$\{\{ steps\.pages\.outputs\.base_url/.test(gen) && /uses: actions\/configure-pages@v5\n\s+continue-on-error: true/.test(gen),
+        "skörden jämför mot den publicerade tavlan, och tål att Pages ännu är avslaget");
+      const readme = await rf(tmp + "/README.md", "utf8");
+      ok(/npm run harvest\` first/.test(readme), "README:ns Cloudflare-väg skördar före deploy");
+      ok(/"name": "my-etapp"/.test(await rf(tmp + "/wrangler.jsonc", "utf8")),
+        "produktens Worker heter inte etapp, som sajtens gör, så en deploy från en klon skriver inte över den");
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
     const sync = await readFile(ROOT + ".github/workflows/sync-product.yml", "utf8");
+    ok(/for wf in pages\.yml check\.yml; do/.test(sync), "speglingen jämför både pages.yml och check.yml");
     const at = sync.indexOf("node scripts/check-workflow-drift.mjs");
     ok(at > sync.indexOf("git clone --filter=blob:none") && at < sync.indexOf("rsync -a --delete"),
       "speglingen jämför efter att etapp klonats, före rsync");

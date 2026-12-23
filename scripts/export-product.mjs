@@ -67,7 +67,7 @@ const WRANGLER = `{
   //
   // Set "name" to your Worker's name. For a custom domain, add a "routes" entry
   // with custom_domain:true (it claims the hostname + DNS on first deploy).
-  "name": "etapp",
+  "name": "my-etapp",
   "compatibility_date": "2026-08-15",
   "preview_urls": true,
   "assets": { "directory": "." }
@@ -83,6 +83,41 @@ const SOURCES = `{
   "defaultBranch": "main",
   "sources": []
 }
+`;
+
+// The pull-request gate a fork gets. Before this the product had none of its own, and the
+// check.yml its repo carried ran scripts that no longer existed: red on every push.
+const CHECK_YML = `name: Check
+
+# The gate for a pull request, and for a push to main: what a contributor would run before
+# pushing. Node builtins only, nothing to install. Written by tor2dbear/roadmap's generator,
+# like pages.yml; the mirror there warns when this copy drifts from it.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Every script parses
+        run: |
+          set -euo pipefail
+          # Tracked files only: not node_modules, .git, or sources cloned for a local harvest.
+          git ls-files -z -- '*.js' '*.mjs' | xargs -0 -n1 node --check
+      - name: Nothing unintended would be published
+        run: node scripts/check-bundle.mjs
+      - name: The roadmap CLI reads this repo's pucks
+        run: node scripts/roadmap.mjs list
 `;
 
 // The default deploy: GitHub Pages — only GitHub required, no other account or
@@ -188,9 +223,17 @@ jobs:
             done
             exit 1
           fi
+      # Where the board is published, so the harvest can compare against what is live: a
+      # source that had pucks there and returns none (a moved roadmap/, a renamed branch) is
+      # flagged instead of quietly vanishing. Tolerated while Pages is still off.
+      - name: Find the published board
+        id: pages
+        uses: actions/configure-pages@v5
+        continue-on-error: true
       - name: Harvest
         env:
           ROADMAP_LOCAL_ROOT: \${{ runner.temp }}/sources
+          ROADMAP_PREVIOUS_URL: \${{ steps.pages.outputs.base_url && format('{0}/data/roadmap.json', steps.pages.outputs.base_url) || '' }}
           # Linked-issue states: a private source's issues need SOURCES_TOKEN, used only
           # when the clone step found it good; either token lifts the rate limit.
           GITHUB_TOKEN: \${{ steps.clone.outputs.token_ok == 'true' && secrets.SOURCES_TOKEN || secrets.GITHUB_TOKEN }}
@@ -304,7 +347,9 @@ token with \`repo\` scope. The built-in
 \`GITHUB_TOKEN\` reads only this repo, so without it the run stops and names the source it
 could not clone. The board is public: a private source's pucks are published on it.
 
-**Prefer Cloudflare Workers?** Deploy with \`npm run deploy\` (\`wrangler.jsonc\`) —
+**Prefer Cloudflare Workers?** Run \`npm run harvest\` first (the board's data is built, not
+committed), then deploy with \`npm run deploy\` (\`wrangler.jsonc\`). Nothing refreshes it on a
+schedule there: that is what the Pages workflow does. The npm script —
 the npm script runs the bundle guard first, a bare \`wrangler deploy\` does not
 and disable the Pages workflow — the board is the same static bundle either way.
 
@@ -341,6 +386,7 @@ async function main() {
 
   await write("package.json", JSON.stringify(PKG, null, 2) + "\n");
   await write(".github/workflows/pages.yml", PAGES_YML);
+  await write(".github/workflows/check.yml", CHECK_YML);
   await write("wrangler.jsonc", WRANGLER);
   await write("sources.json", SOURCES);
   await write("board.config.json", JSON.stringify(BOARD_CONFIG, null, 2) + "\n");

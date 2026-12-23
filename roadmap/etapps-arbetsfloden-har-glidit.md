@@ -1,6 +1,6 @@
 ---
 title: etapps arbetsflöden har glidit från produkten
-status: inbox
+status: done
 tags: [product, ops]
 updated: 2026-12-23
 created: 2026-12-23
@@ -47,4 +47,45 @@ not touch `check.yml`, so it still points at them, and every push to etapp's `ma
 What a fork should get instead is a decision of its own. One option is the checks the export
 already runs (`check-export.mjs` covers syntax, JSON, harvest, CLI and bundle guard), run as
 etapp's gate. Another is no gate workflow at all, if the product's gate lives only here.
+
+## Outcome
+
+**2026-12-23.** Torbjörn chose GitHub Pages. tor2dbear/etapp deployed nowhere: Pages was off,
+the repo had no Cloudflare build connected, and its `sync.yml` committed harvested data hourly
+to a repo nothing published. So there was no deploy to keep, only the question of what a fork
+should get.
+
+- **The generator writes both workflows**:
+  - `pages.yml`, the deploy, as before;
+  - `check.yml`, new: every script parses, the bundle guard passes, and the CLI reads the pucks.
+    All of it is Node builtins and checks only files the export ships.
+- **etapp got them by a pull request**, which also:
+  - removed `sync.yml`, along with the data and `ROADMAP.md` it committed;
+  - renamed the Worker in `wrangler.jsonc` from `etapp` to `my-etapp`.
+- **The README, `sync now` and the workflows now agree.** The README describes `pages.yml`,
+  `sync now` dispatches it, and it exists.
+- **Why the Worker was renamed:** etapp-site's Worker is also called `etapp`, so a
+  `npm run deploy` from a clone of the product, on that account, would have replaced the site.
+- **`check-workflow-drift.mjs` compares whole files now**, comments aside, for both workflows.
+  It names the first step that differs. A step-scoped comparison could never have seen the old
+  `check.yml`.
+
+**Found in review, and fixed in the same change:**
+
+- **The quiet-source check had nothing to compare against.** With the committed data gone, a
+  source that returned no pucks would have vanished from a fork's board without a flag.
+  `pages.yml` now reads the published board (`configure-pages`' `base_url` +
+  `/data/roadmap.json`) as `ROADMAP_PREVIOUS_URL`. That step is tolerated while Pages is still
+  off.
+- **The README's Cloudflare route now says to run `npm run harvest` first**, and that nothing
+  refreshes the board on a schedule there.
+- **The gate parses tracked files only** (`git ls-files`). It no longer reads `.git`,
+  `node_modules` or the sources a local harvest cloned.
+- **The drift check counts indentation**, since in YAML it decides what a line belongs to.
+
+**Not done:** a `.gitignore` for the harvest output. The bundle guard requires every gitignored
+path to be excluded from the bundle, and `data/` is the bundle.
+
+**For etapp's own board to go live,** Pages has to be switched on once, under Settings → Pages →
+Source: "GitHub Actions". Until then `pages.yml` builds and its deploy job fails.
 

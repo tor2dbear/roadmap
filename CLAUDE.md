@@ -80,10 +80,13 @@ the bundle guard; then `npm install --dry-run`. The site's push waits for the si
 and suite. A failure stops that push and leaves the repo as it was (`produktspegeln-ar-obevakad`).
 
 **Workflows are the one thing it cannot carry.** `SYNC_TOKEN` has no `workflow` scope, on
-purpose: a token that can rewrite CI can run anything with the repo's secrets. So etapp keeps
-its own `sync.yml`, and `scripts/check-workflow-drift.mjs` warns in the mirror run when its
-clone step no longer matches the one the generator writes. It only warns; the fix is a pull
-request to etapp (`privata-kallrepon-klonas-inte-i-produktens-deploy`).
+purpose: a token that can rewrite CI can run anything with the repo's secrets. The generator
+still writes the product's two workflows, `pages.yml` (the deploy) and `check.yml` (the gate),
+and etapp holds copies of them put there by pull request. `scripts/check-workflow-drift.mjs`
+compares each with the generated one in every mirror run, comments aside, and warns when they
+differ. It only warns; the fix is a pull request to etapp. Before that, etapp ran a `sync.yml`
+that committed data to a repo nothing published, and a `check.yml` whose scripts the mirror had
+deleted (`etapps-arbetsfloden-har-glidit`).
 
 `.github/workflows/sync-product.yml` drives both code arrows on a push to `main`
 that touches the tool: an rsync to `etapp` (personal config swapped for generic
