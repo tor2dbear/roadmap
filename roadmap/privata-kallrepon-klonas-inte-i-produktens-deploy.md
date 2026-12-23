@@ -125,3 +125,9 @@ this solves happens rarely.
 - etapp's `check.yml` still runs scripts that the mirror deleted in September, so its gate has
   been red on every push since.
 
+## Sedan dess
+
+**2026-12-23.** etapp's `sync.yml` is gone. etapp now runs the generated `pages.yml`, with the
+same clone step, and the drift check compares the whole file
+(`etapps-arbetsfloden-har-glidit`).
+

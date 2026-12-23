@@ -428,7 +428,8 @@ case "$*" in *"\${EXPIRED_RAW:-__unset__}"*) printf 401;; *) printf 200;; esac
           git clone --filter=blob:none "https://github.com/$repo" "$RUNNER_TEMP/sources/$repo"
 `);
       ok(drift(gen, old) && /differs/.test(drift(gen, old)), "den gamla nakna klonen är glidning");
-      ok(/no "Clone source repos" step/.test(drift(gen, "name: x\n")), "ett arbetsflöde utan klonsteg sägs ut");
+      ok(/differs/.test(drift(gen, "name: x\n") || ""), "ett helt annat arbetsflöde är glidning");
+      ok(/no such workflow/.test(drift(gen, "") || ""), "och ett som saknas sägs ut");
       // The commands can match while the step's env is still the old GH_TOKEN, and then a
       // private source fails with the secret set.
       const oldEnv = gen.replace("SOURCES_TOKEN: ${{ secrets.SOURCES_TOKEN }}", "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}");
@@ -436,10 +437,23 @@ case "$*" in *"\${EXPIRED_RAW:-__unset__}"*) printf 401;; *) printf 200;; esac
       const noIssueToken = gen.replace(/\n\s+GITHUB_TOKEN: \$\{\{ steps\.clone\.outputs\.token_ok[^\n]*/, "");
       ok(noIssueToken !== gen && /"Harvest" step differs/.test(drift(gen, noIssueToken) || ""), "och en skörd utan token för ärenden också");
       eq(drift(gen, gen.replace(/\n/g, "\r\n")), null, "CRLF är ingen glidning");
+      // Not only the clone: any step. etapp's check.yml ran scripts the mirror had deleted,
+      // and a step-scoped comparison would never have seen it.
+      const otherStep = gen.replace("run: node scripts/harvest.mjs", "run: node scripts/harvest-old.mjs");
+      ok(otherStep !== gen && /"Harvest" step differs/.test(drift(gen, otherStep) || ""), "en ändring i vilket steg som helst är glidning");
+      // The product gets a gate of its own, written here like pages.yml, and both are compared.
+      const check = await rf(tmp + "/.github/workflows/check.yml", "utf8");
+      ok(/node scripts\/check-bundle\.mjs/.test(check) && /node --check/.test(check), "produkten får en egen check.yml med syntax och vakt");
+      const scripts = [...check.matchAll(/node (scripts\/[\w.-]+\.m?js)/g)].map((m) => m[1]);
+      const { existsSync } = await import("node:fs");
+      eq(scripts.filter((f) => !existsSync(tmp + "/" + f)), [], `check.yml kör bara skript som exporteras: ${JSON.stringify(scripts)}`);
+      ok(/"name": "my-etapp"/.test(await rf(tmp + "/wrangler.jsonc", "utf8")),
+        "produktens Worker heter inte etapp, som sajtens gör, så en deploy från en klon skriver inte över den");
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
     const sync = await readFile(ROOT + ".github/workflows/sync-product.yml", "utf8");
+    ok(/for wf in pages\.yml check\.yml; do/.test(sync), "speglingen jämför både pages.yml och check.yml");
     const at = sync.indexOf("node scripts/check-workflow-drift.mjs");
     ok(at > sync.indexOf("git clone --filter=blob:none") && at < sync.indexOf("rsync -a --delete"),
       "speglingen jämför efter att etapp klonats, före rsync");

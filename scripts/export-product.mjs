@@ -67,7 +67,7 @@ const WRANGLER = `{
   //
   // Set "name" to your Worker's name. For a custom domain, add a "routes" entry
   // with custom_domain:true (it claims the hostname + DNS on first deploy).
-  "name": "etapp",
+  "name": "my-etapp",
   "compatibility_date": "2026-08-15",
   "preview_urls": true,
   "assets": { "directory": "." }
@@ -83,6 +83,41 @@ const SOURCES = `{
   "defaultBranch": "main",
   "sources": []
 }
+`;
+
+// The pull-request gate a fork gets. Before this the product had none of its own, and the
+// check.yml its repo carried ran scripts that no longer existed: red on every push.
+const CHECK_YML = `name: Check
+
+# The gate for a pull request, and for a push to main: what a contributor would run before
+# pushing. Node builtins only, nothing to install. Written by tor2dbear/roadmap's generator,
+# like pages.yml; the mirror there warns when this copy drifts from it.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Every script parses
+        run: |
+          set -euo pipefail
+          find . -path ./node_modules -prune -o \\( -name '*.js' -o -name '*.mjs' \\) -type f -print0 \\
+            | xargs -0 -n1 node --check
+      - name: Nothing unintended would be published
+        run: node scripts/check-bundle.mjs
+      - name: The roadmap CLI reads this repo's pucks
+        run: node scripts/roadmap.mjs list
 `;
 
 // The default deploy: GitHub Pages — only GitHub required, no other account or
@@ -341,6 +376,7 @@ async function main() {
 
   await write("package.json", JSON.stringify(PKG, null, 2) + "\n");
   await write(".github/workflows/pages.yml", PAGES_YML);
+  await write(".github/workflows/check.yml", CHECK_YML);
   await write("wrangler.jsonc", WRANGLER);
   await write("sources.json", SOURCES);
   await write("board.config.json", JSON.stringify(BOARD_CONFIG, null, 2) + "\n");

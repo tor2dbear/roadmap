@@ -1,14 +1,19 @@
 #!/usr/bin/env node
-// Has tor2dbear/etapp's own clone step drifted from the one the generator writes?
+// Have tor2dbear/etapp's workflows drifted from the ones the generator writes?
 //
 // The mirror never carries `.github/workflows` into the product: SYNC_TOKEN has no `workflow`
 // scope, on purpose, since a token that can rewrite CI can run anything with the repo's
 // secrets. So etapp keeps its own `sync.yml`, and a fix to the clone step here reached only new
 // exports while etapp kept the old one (`privata-kallrepon-klonas-inte-i-produktens-deploy`).
-// This compares the two steps — the commands, not the comments — and warns. It never fails
+// This compares each workflow with the generated one — everything but the comments — and
+// warns, naming the first step that differs. It never fails
 // the run and never writes: the fix is a pull request to etapp, by someone who can.
 //
 //   node scripts/check-workflow-drift.mjs <generated workflow> <product's workflow>
+//
+// Before etapp deployed with the generated pages.yml it ran its own sync.yml, which
+// committed data hourly to a repo nothing published, and a check.yml whose scripts the
+// mirror had deleted (`etapps-arbetsfloden-har-glidit`).
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -26,29 +31,28 @@ export function step(yml, name) {
 }
 export const cloneStep = (yml) => step(yml, "Clone source repos");
 
-// The clone, and the harvest that reads the token for issue states: both have to agree for a
-// private source to work, and a clone step left on GH_TOKEN would otherwise read as a match.
-const STEPS = ["Clone source repos", "Harvest"];
+// A whole workflow as its content, the same way: comments and blank lines are not drift,
+// everything else is.
+export const content = (yml) =>
+  yml.replace(/\r\n/g, "\n").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).join("\n");
 
 export function drift(generated, product) {
-  for (const name of STEPS) {
-    const want = step(generated, name);
-    const have = step(product, name);
-    if (want == null) return `the generated workflow has no "${name}" step`;
-    if (have == null) return `the product's workflow has no "${name}" step`;
-    if (want !== have) return `the product's "${name}" step differs from the generated one`;
-  }
-  return null;
+  if (!generated.trim()) return "the generated workflow is empty";
+  if (!product.trim()) return "the product has no such workflow";
+  if (content(generated) === content(product)) return null;
+  // Name the first step that differs, so the warning says where to look.
+  const names = [...generated.matchAll(/^\s*- name: (.+)$/gm)].map((m) => m[1].trim());
+  const at = names.find((n) => step(generated, n) !== step(product, n));
+  return at ? `the product's "${at}" step differs from the generated one` : "the product's workflow differs from the generated one";
 }
 
 const isMain = (() => {
   try { return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]); } catch { return false; }
 })();
 if (isMain) {
-  const [gen, prod = ""] = process.argv.slice(2);
-  let msg;
-  try { msg = drift(readFileSync(gen, "utf8"), readFileSync(prod, "utf8")); }
-  catch (e) { msg = `could not compare: ${e.message}`; }
+  const [gen = "", prod = ""] = process.argv.slice(2);
+  const read = (f) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
+  const msg = drift(read(gen), read(prod));
   if (msg) console.log(`::warning::Workflow drift: ${msg}. The mirror does not carry workflows — update tor2dbear/etapp's ${prod.split("/").pop() || "workflow"} by a pull request there.`);
-  else console.log("✓ the product's clone and harvest steps match the generated ones");
+  else console.log(`✓ the product's ${prod.split("/").pop()} matches the generated one`);
 }

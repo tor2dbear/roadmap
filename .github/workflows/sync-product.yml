@@ -94,10 +94,12 @@ jobs:
           else
             node scripts/check-mirror.mjs "$RUNNER_TEMP/etapp" "$RUNNER_TEMP/etapp-new"
           fi
-          # The one thing the rsync below cannot carry: workflows. Warn when etapp's own clone
-          # step has drifted from the generator's, so a fix made here does not quietly stop at
-          # the export again. A warning, never a stop — the fix is a PR to etapp.
-          node scripts/check-workflow-drift.mjs "$RUNNER_TEMP/etapp-new/.github/workflows/pages.yml" "$RUNNER_TEMP/etapp/.github/workflows/sync.yml"
+          # The one thing the rsync below cannot carry: workflows. Warn when etapp's own copy of
+          # a generated workflow has drifted, so a fix made here does not quietly stop at the
+          # export again. A warning, never a stop — the fix is a PR to etapp.
+          for wf in pages.yml check.yml; do
+            node scripts/check-workflow-drift.mjs "$RUNNER_TEMP/etapp-new/.github/workflows/$wf" "$RUNNER_TEMP/etapp/.github/workflows/$wf"
+          done
           # keep the product repo's own sources.json / board.config.json (a live
           # instance may have customised them) — mirror only the engine, UI, docs.
           # Exclude .github/workflows: pushing workflow files needs the token's
